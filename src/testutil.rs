@@ -190,6 +190,7 @@ impl MockProviders {
             steam_api: format!("{b}/steam-api"),
             discord: oauth("discord"),
             github: oauth("github"),
+            github_api: format!("{b}/github-api"),
         }
     }
 }

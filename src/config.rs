@@ -25,6 +25,7 @@ pub struct Config {
     pub email: Option<EmailConfig>,
     pub communities: Vec<CommunityConfig>,
     pub publishers: Vec<Publisher>,
+    pub strata: StrataConfig,
 }
 
 impl Default for Config {
@@ -46,6 +47,7 @@ impl Default for Config {
             email: None,
             communities: Vec::new(),
             publishers: Vec::new(),
+            strata: StrataConfig::default(),
         }
     }
 }
@@ -107,6 +109,13 @@ pub struct EmailConfig {
     #[serde(default)]
     pub smtp_url: String,
     pub from: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct StrataConfig {
+    /// `owner/name` of the GitHub repository whose latest release the download button offers.
+    pub github_repo: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -229,6 +238,11 @@ impl Config {
                 return Err(format!("publisher {}: owners must be team names or \"*\"", p.name));
             }
         }
+        if let Some(repo) = &self.strata.github_repo
+            && !is_github_repo(repo)
+        {
+            return Err(format!("[strata] github_repo must look like owner/name, got {repo:?}"));
+        }
         self.finish_auth()
     }
 
@@ -295,6 +309,11 @@ pub fn is_community_id(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
+fn is_github_repo(s: &str) -> bool {
+    let part = |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b));
+    s.split_once('/').is_some_and(|(owner, name)| part(owner) && part(name) && name != "." && name != "..")
+}
+
 pub fn is_http_url(s: &str) -> bool {
     let rest = s.strip_prefix("https://").or_else(|| s.strip_prefix("http://"));
     rest.is_some_and(|r| !r.is_empty() && !r.starts_with('/') && !r.chars().any(char::is_whitespace))
@@ -333,6 +352,9 @@ mod tests {
         assert_eq!(ok.public_url, "https://mods.example.com");
         assert_eq!(ok.publisher("0123456789abcdef").unwrap().sole_owner(), Some("Me"));
         assert!(ok.publisher("0123456789abcdeX").is_none());
+        assert!(parse("[strata]\ngithub_repo = \"Owner/Strata\"").is_ok());
+        assert!(parse("[strata]\ngithub_repo = \"Strata\"").is_err());
+        assert!(parse("[strata]\ngithub_repo = \"Owner/../x\"").is_err());
     }
 
     #[test]

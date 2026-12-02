@@ -1,0 +1,22 @@
+{
+	servers {
+		# Requests from Cloudflare's ranges carry the visitor's address in CF-Connecting-IP, which
+		# Cloudflare overwrites. Anyone else's copy of that header is ignored.
+		trusted_proxies cloudflare
+		client_ip_headers CF-Connecting-IP
+	}
+}
+
+{$MODHOST_DOMAIN} {
+	tls {
+		dns cloudflare {env.CLOUDFLARE_API_TOKEN}
+		# A LAN resolver can keep answering from cache while the challenge record propagates.
+		resolvers 1.1.1.1
+	}
+
+	reverse_proxy modhost:8080 {
+		# modhost takes the last X-Forwarded-For entry as the client for sign-in limits. Through
+		# Cloudflare that entry would be Cloudflare's own address.
+		header_up X-Forwarded-For {client_ip}
+	}
+}

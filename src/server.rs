@@ -16,7 +16,7 @@ use crate::db::Db;
 use crate::email::Mailer;
 use crate::index::{Index, Scanner, download_key};
 use crate::urls::Urls;
-use crate::{account, admin, auth, pages, upload, v1, v2};
+use crate::{account, admin, auth, pages, strata, upload, v1, v2};
 
 pub struct AppState {
     pub config: Arc<Config>,
@@ -32,6 +32,7 @@ pub struct AppState {
     pub endpoints: Endpoints,
     pub limiter: RateLimiter,
     pub auth_starts: Mutex<HashMap<String, AuthStart>>,
+    pub strata: Mutex<strata::ReleaseCache>,
 }
 
 /// What talks to the outside world; tests swap in a mail catcher and local provider endpoints.
@@ -77,6 +78,7 @@ impl AppState {
             endpoints: services.endpoints,
             limiter: RateLimiter::default(),
             auth_starts: Mutex::new(HashMap::new()),
+            strata: Mutex::new(strata::load_cache(&config)),
             config,
             urls,
         }))
@@ -122,7 +124,7 @@ impl AppState {
     }
 }
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -157,6 +159,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(account::routes())
         .merge(admin::routes())
         .merge(upload::routes())
+        .merge(strata::routes())
         .fallback(fallback)
         .with_state(state)
 }

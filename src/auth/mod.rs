@@ -327,6 +327,8 @@ pub struct Endpoints {
     pub steam_api: String,
     pub discord: oauth::OAuthEndpoints,
     pub github: oauth::OAuthEndpoints,
+    /// GitHub's REST API, where Strata's latest release is looked up.
+    pub github_api: String,
 }
 
 impl Default for Endpoints {
@@ -344,6 +346,7 @@ impl Default for Endpoints {
                 token: "https://github.com/login/oauth/access_token".into(),
                 user: "https://api.github.com/user".into(),
             },
+            github_api: "https://api.github.com".into(),
         }
     }
 }

@@ -15,6 +15,7 @@ use crate::auth::{MaybeViewer, Viewer, csrf_field};
 use crate::index::{Community, Package, Search, Sort, sha256_hex};
 use crate::manifest::PackageRef;
 use crate::server::AppState;
+use crate::strata;
 
 const PAGE_SIZE: usize = 50;
 const STYLE: &str = include_str!("../static/style.css");
@@ -112,7 +113,9 @@ pub fn render_markdown(markdown: &str) -> String {
 
 async fn home(State(state): State<Arc<AppState>>, MaybeViewer(viewer): MaybeViewer) -> Response {
     let index = state.index();
+    let strata_community = index.communities.iter().map(|c| c.id.as_str()).find(|c| strata::supports(c));
     let body = html! {
+        (strata::buttons(&state, strata_community))
         h1 { "Communities" }
         @if index.communities.is_empty() {
             p.muted { "No communities yet. Add a folder per community (for example " code { "valheim" } ") to the server's packages folder and put package zips in it." }
@@ -176,6 +179,7 @@ async fn community_page(
     };
 
     let body = html! {
+        (strata::buttons(&state, Some(&community.id)))
         h1 { (community.name) }
         @if viewer.as_ref().is_some_and(Viewer::active) {
             p { a.button href=(state.urls.path(&format!("/c/{c}/upload/"))) { "Upload a package" } }
@@ -383,7 +387,7 @@ fn ref_list(state: &AppState, c: &Community, refs: &[String]) -> Markup {
     }
 }
 
-fn human_size(bytes: u64) -> String {
+pub fn human_size(bytes: u64) -> String {
     match bytes {
         b if b >= 1 << 20 => format!("{:.1} MB", b as f64 / (1 << 20) as f64),
         b if b >= 1 << 10 => format!("{} KB", b >> 10),

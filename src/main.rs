@@ -11,6 +11,7 @@ mod package;
 mod pages;
 mod publish;
 mod server;
+mod strata;
 mod upload;
 mod urls;
 mod v1;
@@ -80,6 +81,7 @@ async fn main() -> ExitCode {
         state.config.packages_dir.display()
     );
     tokio::spawn(server::run_rescans(state.clone()));
+    tokio::spawn(strata::run_release_checks(state.clone()));
     let app = server::router(state.clone()).into_make_service_with_connect_info::<SocketAddr>();
     let result = axum::serve(listener, app).with_graceful_shutdown(shutdown_signal()).await;
     info!("shutting down");

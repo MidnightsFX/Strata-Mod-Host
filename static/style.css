@@ -76,6 +76,9 @@ h3 { margin: 0; font-size: 1.05em; }
 .card { padding: 16px; }
 .card h2 { margin: 0 0 4px; }
 
+.strata { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 0 0 20px; }
+.strata a.muted { font-size: 0.9em; }
+
 dl.source { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 8px 0 16px; font-size: 0.9em; }
 dl.source dt { color: var(--muted); }
 dl.source dd { margin: 0; }

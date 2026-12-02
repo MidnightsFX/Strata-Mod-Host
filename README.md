@@ -3,11 +3,12 @@
 A small self-hosted mod source. Put Thunderstore-format package zips in a folder and `modhost`
 serves them:
 
-- **Thunderstore's v1 listing, in its exact shape.** Steam Mod Manager, r2modman and any other
+- **Thunderstore's v1 listing, in its exact shape.** Strata, r2modman and any other
   Thunderstore client can read a community the way they read thunderstore.io or hexium.gg.
 - **Its own API (`/api/v2`).** It is community-scoped and has exact package lookups, optional version history,
   READMEs and changelogs, incompatibilities and load priority. It also has a publish endpoint.
 - **Browsable pages.** There is a community list, a searchable package list and package pages with the rendered README.
+- **Strata buttons.** One click adds the server to the Strata mod manager, and another downloads Strata's latest release.
 - **Accounts and uploads (optional).** People sign in with Steam, Discord, GitHub or an email address and password,
   form teams, and upload from the site or with an API token. Admins approve accounts, send invites, and deprecate or
   remove packages.
@@ -265,14 +266,15 @@ email links are stored only as SHA-256 hashes, and passwords as Argon2id hashes.
 
 | Page | Contents |
 | --- | --- |
-| `/` | communities and the URLs to add them to a mod manager |
-| `/c/{community}/` | packages with search, category filter, sort, paging, and the skipped files |
+| `/` | the Strata buttons, the communities and the URLs to add them to a mod manager |
+| `/c/{community}/` | the Strata buttons, packages with search, category filter, sort, paging, and the skipped files |
 | `/c/{community}/p/{owner}/{name}/` | the README, linked dependencies, incompatibilities, load priority, the changelog and every version with download links |
 | `/signin/`, `/signup/`, `/forgot/` | signing in, creating a password account, resetting a password |
 | `/account/` | username, sign-in methods, email and password, teams and API tokens |
 | `/teams/{name}/` | a team's members and packages |
 | `/upload/`, `/c/{community}/upload/` | uploading a package |
 | `/admin/` | accounts, invites, teams and recent uploads (admins only) |
+| `/strata/` | Strata's downloads, and how to add the server to Strata by hand |
 
 README and changelog markdown comes from uploaded packages, so it is sanitized before rendering.
 
@@ -310,7 +312,7 @@ docker compose up -d --build
 ```
 
 Copy package zips into `packages/valheim/`, named like `ValheimModding-Jotunn-2.30.3.zip`. They are listed
-within 30 seconds at http://localhost:8080/c/valheim/. The Valheim listing URL for Steam Mod Manager is
+within 30 seconds at http://localhost:8080/c/valheim/. The Valheim listing URL for Strata is
 `http://localhost:8080/c/valheim/api/v1/package-listing-index/`.
 
 To add another community, create its folder next to `valheim`; it is listed on the next scan. For a display
@@ -320,9 +322,37 @@ set `MODHOST_PUBLIC_URL` in `compose.yaml` to the HTTPS address in front of the 
 To let people sign in and upload, uncomment the `[auth.*]` sections you want in `modhost.toml` and add yourself to
 `admins`. Put the secrets in `.env` (copy `.env.example`; git ignores `.env`) and run `docker compose up -d`.
 
-## Add it to Steam Mod Manager
+### On the internet
 
-Add a custom source with:
+[deploy](deploy) runs the server publicly from a home network. Caddy sits in front with a Let's Encrypt
+certificate obtained through Cloudflare DNS, and an updater keeps the Cloudflare DNS records on the network's
+public address. Its [README](deploy/README.md) lists the one-time steps in Cloudflare and on the router.
+
+## Add it to Strata
+
+The home page and the Valheim community page start with two buttons:
+
+- **Add Mod Source to Strata** opens `strata://add-source?url={public_url}&community=valheim&name={site_name}`.
+  Strata asks once, then adds the server to its Valheim mod sources, or says it has it already. Strata takes mods from
+  servers only for Valheim so far, so other communities don't show this button.
+- **Download Strata Modmanager** links straight to the Windows installer of Strata's latest GitHub release. Without a
+  release it leads to `/strata/`, which says Strata isn't available for download yet. `/strata/` also lists the Linux
+  downloads and how to add the server by hand.
+
+The server asks GitHub for the latest release of the repository named in `[strata]` once an hour, and keeps the answer
+in `<data_dir>/strata-release.json` so a restart offers it at once:
+
+```toml
+[strata]
+github_repo = "MidnightsFX/Steam_ModManager"
+```
+
+Without `github_repo` it never calls GitHub. It calls without a token, so it sees only public releases (not drafts or
+pre-releases), and GitHub allows 60 calls an hour per address; unchanged answers don't count. Strata's release workflow
+names its files `strata_<version>_x64-setup.exe`, `_amd64.AppImage` and `_amd64.deb`, and the buttons pick them by
+those endings.
+
+To add the server by hand, or to another Thunderstore client, use a custom source with:
 
 - **Listing URL:** `{public_url}/c/{community}/api/v1/package-listing-index/`, for example
   `http://localhost:8080/c/valheim/api/v1/package-listing-index/`. If the index cannot be read,

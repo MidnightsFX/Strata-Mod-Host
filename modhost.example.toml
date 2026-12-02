@@ -62,3 +62,8 @@ categories = ["Mods", "Libraries", "Tools", "Server-side", "Client-side"]
 # [email]
 # smtp_url = "smtps://user:password@smtp.example.com:465"   # smtp://host:25 for a server without TLS
 # from = "Mod Host <mods@example.com>"
+
+# The download button offers the latest public release of this GitHub repository (owner/name),
+# looked up hourly. Without it the button leads to a page saying Strata isn't available yet.
+# [strata]
+# github_repo = "MidnightsFX/Steam_ModManager"
