@@ -1,0 +1,5 @@
+/target
+/packages
+/data
+# The real config can hold publish tokens.
+/modhost.toml

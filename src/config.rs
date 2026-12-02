@@ -1,0 +1,204 @@
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+use crate::manifest::is_name;
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    pub bind_address: String,
+    pub port: u16,
+    pub public_url: String,
+    pub packages_dir: PathBuf,
+    pub data_dir: PathBuf,
+    pub rescan_interval_secs: u64,
+    pub listing_chunk_size: usize,
+    pub max_upload_mb: u64,
+    pub site_name: String,
+    pub communities: Vec<CommunityConfig>,
+    pub publishers: Vec<Publisher>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            bind_address: "127.0.0.1".into(),
+            port: 8080,
+            public_url: String::new(),
+            packages_dir: "packages".into(),
+            data_dir: "data".into(),
+            rescan_interval_secs: 30,
+            listing_chunk_size: 1000,
+            max_upload_mb: 512,
+            site_name: "Mod Host".into(),
+            communities: Vec::new(),
+            publishers: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CommunityConfig {
+    pub identifier: String,
+    pub name: Option<String>,
+    pub discord_url: Option<String>,
+    pub wiki_url: Option<String>,
+    pub categories: Vec<String>,
+    pub default_owner: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Publisher {
+    pub name: String,
+    pub token: String,
+    pub owners: Vec<String>,
+}
+
+impl Publisher {
+    pub fn may_publish(&self, owner: &str) -> bool {
+        self.owners.iter().any(|o| o == "*" || o == owner)
+    }
+
+    pub fn sole_owner(&self) -> Option<&str> {
+        match self.owners.as_slice() {
+            [only] if only != "*" => Some(only),
+            _ => None,
+        }
+    }
+}
+
+impl Config {
+    /// Reads `path` (or `./modhost.toml` when it exists), then applies `MODHOST_*` overrides.
+    pub fn load(path: Option<&Path>) -> Result<Config, String> {
+        let mut config = match path {
+            Some(path) => Self::read(path)?,
+            None if Path::new("modhost.toml").exists() => Self::read(Path::new("modhost.toml"))?,
+            None => Config::default(),
+        };
+        config.apply_env()?;
+        config.finish()?;
+        Ok(config)
+    }
+
+    fn read(path: &Path) -> Result<Config, String> {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    fn apply_env(&mut self) -> Result<(), String> {
+        let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+        if let Some(v) = var("MODHOST_BIND_ADDRESS") {
+            self.bind_address = v;
+        }
+        if let Some(v) = var("MODHOST_PORT") {
+            self.port = v.parse().map_err(|_| format!("MODHOST_PORT is not a port number: {v}"))?;
+        }
+        if let Some(v) = var("MODHOST_PUBLIC_URL") {
+            self.public_url = v;
+        }
+        if let Some(v) = var("MODHOST_PACKAGES_DIR") {
+            self.packages_dir = v.into();
+        }
+        if let Some(v) = var("MODHOST_DATA_DIR") {
+            self.data_dir = v.into();
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self) -> Result<(), String> {
+        if self.public_url.is_empty() {
+            self.public_url = format!("http://localhost:{}", self.port);
+        }
+        self.public_url = self.public_url.trim_end_matches('/').to_string();
+        if !is_http_url(&self.public_url) {
+            return Err(format!("public_url must start with http:// or https://, got {}", self.public_url));
+        }
+        if self.listing_chunk_size == 0 || self.rescan_interval_secs == 0 || self.max_upload_mb == 0 {
+            return Err("listing_chunk_size, rescan_interval_secs and max_upload_mb must be above 0".into());
+        }
+        let mut ids = HashSet::new();
+        for c in &self.communities {
+            if !is_community_id(&c.identifier) {
+                return Err(format!("community identifier {:?} may only use a-z, 0-9 and -", c.identifier));
+            }
+            if !ids.insert(c.identifier.as_str()) {
+                return Err(format!("community {} is configured twice", c.identifier));
+            }
+            if let Some(owner) = &c.default_owner
+                && !is_name(owner)
+            {
+                return Err(format!("default_owner {owner:?} may only use letters, digits and _"));
+            }
+        }
+        let mut tokens = HashSet::new();
+        for p in &self.publishers {
+            if p.token.len() < 16 {
+                return Err(format!("publisher {}: token must be at least 16 characters", p.name));
+            }
+            if !tokens.insert(p.token.as_str()) {
+                return Err(format!("publisher {}: token is used twice", p.name));
+            }
+            if p.owners.is_empty() || p.owners.iter().any(|o| o != "*" && !is_name(o)) {
+                return Err(format!("publisher {}: owners must be team names or \"*\"", p.name));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn community(&self, id: &str) -> Option<&CommunityConfig> {
+        self.communities.iter().find(|c| c.identifier == id)
+    }
+
+    pub fn publisher(&self, token: &str) -> Option<&Publisher> {
+        self.publishers.iter().find(|p| constant_time_eq(p.token.as_bytes(), token.as_bytes()))
+    }
+}
+
+pub fn is_community_id(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+pub fn is_http_url(s: &str) -> bool {
+    let rest = s.strip_prefix("https://").or_else(|| s.strip_prefix("http://"));
+    rest.is_some_and(|r| !r.is_empty() && !r.starts_with('/') && !r.chars().any(char::is_whitespace))
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_fill_public_url() {
+        let mut c = Config::default();
+        c.finish().unwrap();
+        assert_eq!(c.public_url, "http://localhost:8080");
+    }
+
+    #[test]
+    fn rejects_bad_settings() {
+        let parse = |text: &str| -> Result<Config, String> {
+            let mut c: Config = toml::from_str(text).map_err(|e| e.to_string())?;
+            c.finish().map(|_| c)
+        };
+        assert!(parse("public_url = \"ftp://x\"").is_err());
+        assert!(parse("[[communities]]\nidentifier = \"Valheim\"").is_err());
+        assert!(parse("[[publishers]]\nname = \"a\"\ntoken = \"short\"\nowners = [\"A\"]").is_err());
+        assert!(parse("unknown_key = 1").is_err());
+        let ok = parse(
+            "public_url = \"https://mods.example.com/\"\n[[communities]]\nidentifier = \"valheim\"\ndefault_owner = \"Me\"\n\
+             [[publishers]]\nname = \"ci\"\ntoken = \"0123456789abcdef\"\nowners = [\"Me\"]",
+        )
+        .unwrap();
+        assert_eq!(ok.public_url, "https://mods.example.com");
+        assert_eq!(ok.publisher("0123456789abcdef").unwrap().sole_owner(), Some("Me"));
+        assert!(ok.publisher("0123456789abcdeX").is_none());
+    }
+}

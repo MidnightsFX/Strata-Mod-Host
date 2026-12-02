@@ -1,0 +1,166 @@
+[
+  {
+    "name": "BepInExPack_Valheim",
+    "full_name": "denikson-BepInExPack_Valheim",
+    "owner": "denikson",
+    "package_url": "https://thunderstore.io/c/valheim/p/denikson/BepInExPack_Valheim/",
+    "donation_link": null,
+    "date_created": "2021-02-14T18:07:34.498403+00:00",
+    "date_updated": "2026-10-28T15:59:56.112484+00:00",
+    "uuid4": "c11edf2c-85d9-42ff-811b-139faa4c51b3",
+    "rating_score": 738,
+    "is_pinned": true,
+    "is_deprecated": false,
+    "has_nsfw_content": false,
+    "categories": [
+      "Hildir's Request Update",
+      "Ashlands Update",
+      "Bog Witch Update",
+      "Deep North Update"
+    ],
+    "versions": [
+      {
+        "name": "BepInExPack_Valheim",
+        "full_name": "denikson-BepInExPack_Valheim-5.4.2360",
+        "description": "BepInEx pack for Valheim. Preconfigured with the correct entry point for mods and preferred defaults for the community.",
+        "icon": "https://ccdn.thunderstore.io/live/repository/icons/denikson-BepInExPack_Valheim-5.4.2360.png",
+        "version_number": "5.4.2360",
+        "dependencies": [],
+        "download_url": "https://thunderstore.io/package/download/denikson/BepInExPack_Valheim/5.4.2360/",
+        "downloads": 323112,
+        "date_created": "2026-10-28T15:59:55.578006+00:00",
+        "website_url": "https://github.com/AzumattDev/BepInEx",
+        "is_active": true,
+        "uuid4": "c63275ed-84f3-45d9-aee9-926d098b0025",
+        "file_size": 726409
+      },
+      {
+        "name": "BepInExPack_Valheim",
+        "full_name": "denikson-BepInExPack_Valheim-5.4.2351",
+        "description": "BepInEx pack for Valheim. Preconfigured with the correct entry point for mods and preferred defaults for the community.",
+        "icon": "https://ccdn.thunderstore.io/live/repository/icons/denikson-BepInExPack_Valheim-5.4.2351.png",
+        "version_number": "5.4.2351",
+        "dependencies": [],
+        "download_url": "https://thunderstore.io/package/download/denikson/BepInExPack_Valheim/5.4.2351/",
+        "downloads": 550225,
+        "date_created": "2026-09-24T06:11:48.030447+00:00",
+        "website_url": "https://github.com/AzumattDev/BepInEx",
+        "is_active": true,
+        "uuid4": "1985fd81-152f-42a2-8f09-53d52a49fcf6",
+        "file_size": 702924
+      }
+    ]
+  },
+  {
+    "name": "IslandsOfValheim",
+    "full_name": "aetuss-IslandsOfValheim",
+    "owner": "aetuss",
+    "package_url": "https://thunderstore.io/c/valheim/p/aetuss/IslandsOfValheim/",
+    "donation_link": null,
+    "date_created": "2026-11-02T18:36:49.395049+00:00",
+    "date_updated": "2026-12-01T22:02:56.728043+00:00",
+    "uuid4": "280b6a49-ca17-46aa-a8d0-0c33fbf2440f",
+    "rating_score": 0,
+    "is_pinned": false,
+    "is_deprecated": false,
+    "has_nsfw_content": false,
+    "categories": [
+      "World Generation",
+      "Mods",
+      "AI Generated",
+      "Server-side",
+      "Client-side",
+      "NPCs",
+      "Enemies",
+      "Gear",
+      "Deep North Update"
+    ],
+    "versions": [
+      {
+        "name": "IslandsOfValheim",
+        "full_name": "aetuss-IslandsOfValheim-2.3.0",
+        "description": "Islets across Valheim's empty ocean: ruins, guards, treasure, beacons and fishing grounds, large islets to settle, and a sea trader whose three-part tale leads to bosses, Valhalla and the deep. New or existing worlds.",
+        "icon": "https://ccdn.thunderstore.io/live/repository/icons/aetuss-IslandsOfValheim-2.3.0.png",
+        "version_number": "2.3.0",
+        "dependencies": [
+          "denikson-BepInExPack_Valheim-5.4.2360",
+          "ValheimModding-Jotunn-2.30.2"
+        ],
+        "download_url": "https://thunderstore.io/package/download/aetuss/IslandsOfValheim/2.3.0/",
+        "downloads": 6,
+        "date_created": "2026-12-01T22:02:56.226021+00:00",
+        "website_url": "https://github.com/aetuss/IslandsOfValheim",
+        "is_active": true,
+        "uuid4": "72065c56-9f89-4a1e-a3c5-e01271fd93c5",
+        "file_size": 614482
+      },
+      {
+        "name": "IslandsOfValheim",
+        "full_name": "aetuss-IslandsOfValheim-2.2.0",
+        "description": "Islands out at sea: small ones with ruins, guards and treasure, large ones of the game's own terrain to explore or settle, and a sea trader whose tale has bosses to face, and two more parts to find. Works in existing worlds.",
+        "icon": "https://ccdn.thunderstore.io/live/repository/icons/aetuss-IslandsOfValheim-2.2.0.png",
+        "version_number": "2.2.0",
+        "dependencies": [
+          "denikson-BepInExPack_Valheim-5.4.2360",
+          "ValheimModding-Jotunn-2.30.2"
+        ],
+        "download_url": "https://thunderstore.io/package/download/aetuss/IslandsOfValheim/2.2.0/",
+        "downloads": 348,
+        "date_created": "2026-11-27T14:02:50.256517+00:00",
+        "website_url": "https://github.com/aetuss/IslandsOfValheim",
+        "is_active": true,
+        "uuid4": "6d65f3a1-853c-4fce-9810-50286ae7e332",
+        "file_size": 602629
+      }
+    ]
+  },
+  {
+    "name": "r2modman",
+    "full_name": "ebkr-r2modman",
+    "owner": "ebkr",
+    "package_url": "https://thunderstore.io/c/valheim/p/ebkr/r2modman/",
+    "donation_link": "https://www.mcsuk.org/make-a-donation/",
+    "date_created": "2019-06-05T15:09:31.571563+00:00",
+    "date_updated": "2026-10-29T00:53:41.679849+00:00",
+    "uuid4": "f21c391c-0bc5-431d-a233-95323b95e01b",
+    "rating_score": 1496,
+    "is_pinned": true,
+    "is_deprecated": false,
+    "has_nsfw_content": false,
+    "categories": [
+      "Tools"
+    ],
+    "versions": [
+      {
+        "name": "r2modman",
+        "full_name": "ebkr-r2modman-3.2.21",
+        "description": "A simple and easy to use mod manager for many games using Thunderstore",
+        "icon": "https://ccdn.thunderstore.io/live/repository/icons/ebkr-r2modman-3.2.21.png",
+        "version_number": "3.2.21",
+        "dependencies": [],
+        "download_url": "https://thunderstore.io/package/download/ebkr/r2modman/3.2.21/",
+        "downloads": 147529,
+        "date_created": "2026-10-29T00:53:35.419665+00:00",
+        "website_url": "https://github.com/ebkr/r2modmanPlus",
+        "is_active": true,
+        "uuid4": "bc26f60b-b967-48ec-9c15-710c3d5054b4",
+        "file_size": 363970040
+      },
+      {
+        "name": "r2modman",
+        "full_name": "ebkr-r2modman-3.2.20",
+        "description": "A simple and easy to use mod manager for many games using Thunderstore",
+        "icon": "https://ccdn.thunderstore.io/live/repository/icons/ebkr-r2modman-3.2.20.png",
+        "version_number": "3.2.20",
+        "dependencies": [],
+        "download_url": "https://thunderstore.io/package/download/ebkr/r2modman/3.2.20/",
+        "downloads": 194636,
+        "date_created": "2026-09-22T12:21:45.352813+00:00",
+        "website_url": "https://github.com/ebkr/r2modmanPlus",
+        "is_active": true,
+        "uuid4": "b570b689-2891-4a9a-8b31-509ca1439878",
+        "file_size": 363105843
+      }
+    ]
+  }
+]

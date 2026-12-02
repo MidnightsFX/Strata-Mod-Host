@@ -1,0 +1,488 @@
+//! `POST /api/v2/communities/{c}/packages`: publish one package zip, or a bundle zip holding package
+//! zips and optional `packages.json` / `packages.yaml` metadata. All or nothing: either every package
+//! and the metadata are written, or nothing is.
+
+use std::collections::HashSet;
+use std::fs::File;
+use std::io::{BufReader, Read};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use axum::Json;
+use axum::body::Body;
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{Path as UrlPath, Query, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use http_body_util::BodyExt;
+use serde::{Deserialize, Serialize};
+use tempfile::{NamedTempFile, TempPath};
+use tokio::io::AsyncWriteExt;
+use tracing::info;
+use zip::ZipArchive;
+
+use crate::config::{Config, Publisher};
+use crate::metadata::{self, Metadata};
+use crate::package::{Contents, has_root_manifest, read_contents, resolve_owner};
+use crate::server::{AppState, write_atomic};
+use crate::v2::{ApiError, FileError, version_out};
+
+const METADATA_CAP: u64 = 1 << 20;
+
+#[derive(Deserialize)]
+pub struct PublishQuery {
+    owner: Option<String>,
+}
+
+pub async fn publish(
+    State(state): State<Arc<AppState>>,
+    UrlPath(c): UrlPath<String>,
+    query: Result<Query<PublishQuery>, QueryRejection>,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<Response, ApiError> {
+    let publisher = authenticate(&state.config, &headers)?.clone();
+    let Query(query) = query.map_err(|e| ApiError::bad_request(e.body_text()))?;
+    if state.index().community(&c).is_none() {
+        return Err(ApiError::not_found(format!("there is no community {c:?}")));
+    }
+    let dir = state.config.packages_dir.join(&c);
+    let limit = state.config.max_upload_mb << 20;
+
+    let _one_at_a_time = state.publish_lock.lock().await;
+    tokio::fs::create_dir_all(&dir).await.map_err(ApiError::internal)?;
+    let upload = receive(body, &dir, limit).await?;
+    let existing: HashSet<String> = state
+        .index()
+        .community(&c)
+        .map(|community| {
+            community.packages.iter().flat_map(|p| p.versions.iter().map(|v| v.full_name.clone())).collect()
+        })
+        .unwrap_or_default();
+    let fallback_owner = query.owner.or_else(|| publisher.sole_owner().map(str::to_string));
+    let job = Job { dir, limit, fallback_owner, publisher: publisher.clone(), existing };
+    let outcome = tokio::task::spawn_blocking(move || job.run(upload)).await.map_err(ApiError::internal)??;
+
+    state.rescan().await;
+    let index = state.index();
+    let community = index.community(&c).ok_or_else(|| ApiError::internal("community vanished after publishing"))?;
+    let published: Vec<_> = outcome
+        .published
+        .iter()
+        .filter_map(|(owner, name, version)| {
+            let p = community.package(owner, name)?;
+            Some(version_out(&state.urls, &c, p, p.version(version)?))
+        })
+        .collect();
+    let names: Vec<&str> = published.iter().map(|v| v.full_name()).collect();
+    info!(publisher = %publisher.name, community = %c, "published {names:?}, metadata for {:?}", outcome.metadata_updated);
+
+    #[derive(Serialize)]
+    struct Out<'a> {
+        published: Vec<crate::v2::VersionOut<'a>>,
+        metadata_updated: Vec<String>,
+    }
+    Ok((StatusCode::CREATED, Json(Out { published, metadata_updated: outcome.metadata_updated })).into_response())
+}
+
+fn authenticate<'a>(config: &'a Config, headers: &HeaderMap) -> Result<&'a Publisher, ApiError> {
+    headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .and_then(|token| config.publisher(token.trim()))
+        .ok_or_else(|| {
+            ApiError::new(StatusCode::UNAUTHORIZED, "a valid `Authorization: Bearer <token>` header is required")
+        })
+}
+
+/// Streams the body into a temporary file next to its destination, so publishing ends with a rename.
+async fn receive(mut body: Body, dir: &Path, limit: u64) -> Result<NamedTempFile, ApiError> {
+    let temp = temp_in(dir).map_err(ApiError::internal)?;
+    let mut file = tokio::fs::File::from_std(temp.as_file().try_clone().map_err(ApiError::internal)?);
+    let mut total = 0u64;
+    while let Some(frame) = body.frame().await {
+        let frame = frame.map_err(|e| ApiError::bad_request(format!("reading the upload failed: {e}")))?;
+        if let Ok(data) = frame.into_data() {
+            total += data.len() as u64;
+            if total > limit {
+                return Err(ApiError::new(
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    format!("uploads are limited to {} MiB", limit >> 20),
+                ));
+            }
+            file.write_all(&data).await.map_err(ApiError::internal)?;
+        }
+    }
+    file.flush().await.map_err(ApiError::internal)?;
+    if total == 0 {
+        return Err(ApiError::bad_request("the request body is empty; send the zip as the body"));
+    }
+    Ok(temp)
+}
+
+fn temp_in(dir: &Path) -> std::io::Result<NamedTempFile> {
+    // A leading dot and no .zip extension keep the scanner away from half-written files.
+    tempfile::Builder::new().prefix(".modhost-").suffix(".tmp").tempfile_in(dir)
+}
+
+struct Staged {
+    temp: TempPath,
+    /// Where it came from: "upload", or its name inside a bundle.
+    label: String,
+    file_name: Option<String>,
+    contents: Contents,
+}
+
+struct Outcome {
+    published: Vec<(String, String, String)>,
+    metadata_updated: Vec<String>,
+}
+
+struct Job {
+    dir: PathBuf,
+    limit: u64,
+    fallback_owner: Option<String>,
+    publisher: Publisher,
+    existing: HashSet<String>,
+}
+
+impl Job {
+    fn run(self, upload: NamedTempFile) -> Result<Outcome, ApiError> {
+        let (staged, update) = self.stage(upload)?;
+
+        let mut invalid = Vec::new();
+        let mut forbidden = Vec::new();
+        let mut conflicts = Vec::new();
+        let mut batch = HashSet::new();
+        let mut plan = Vec::new();
+        for s in staged {
+            let manifest = &s.contents.manifest;
+            let owner = match resolve_owner(s.file_name.as_deref(), manifest, self.fallback_owner.as_deref())
+                .and_then(|owner| manifest.check_owner(&owner).map(|()| owner))
+            {
+                Ok(owner) => owner,
+                Err(error) => {
+                    invalid.push(FileError { file: s.label, error });
+                    continue;
+                }
+            };
+            let full_name = manifest.full_name(&owner);
+            let dest = self.dir.join(format!("{full_name}.zip"));
+            if !self.publisher.may_publish(&owner) {
+                forbidden.push(FileError { file: s.label, error: format!("this token may not publish for {owner}") });
+            } else if !batch.insert(full_name.clone()) {
+                invalid.push(FileError { file: s.label, error: format!("{full_name} is in the upload twice") });
+            } else if self.existing.contains(&full_name) || dest.exists() {
+                conflicts.push(FileError { file: s.label, error: format!("{full_name} already exists") });
+            } else {
+                plan.push((s, owner, dest));
+            }
+        }
+        for key in update.iter().flat_map(|m| m.keys()) {
+            let owner = key.split('-').next().unwrap_or_default();
+            if !self.publisher.may_publish(owner) {
+                forbidden.push(FileError {
+                    file: "packages metadata".into(),
+                    error: format!("this token may not change metadata for {key}"),
+                });
+            }
+        }
+        if !invalid.is_empty() {
+            return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "the upload is not valid").with_files(invalid));
+        }
+        if !forbidden.is_empty() {
+            return Err(
+                ApiError::new(StatusCode::FORBIDDEN, "the token may not publish all of this").with_files(forbidden)
+            );
+        }
+        if !conflicts.is_empty() {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "published versions cannot be replaced; bump the version number",
+            )
+            .with_files(conflicts));
+        }
+
+        let metadata_path = self.dir.join(metadata::FILE_NAME);
+        let merged = match update {
+            Some(update) => {
+                let mut stored = metadata::load(&metadata_path).map_err(|e| {
+                    ApiError::new(
+                        StatusCode::CONFLICT,
+                        format!("the server's {} is invalid, so it was not changed: {e}", metadata::FILE_NAME),
+                    )
+                })?;
+                let keys: Vec<String> = update.keys().cloned().collect();
+                metadata::merge(&mut stored, update);
+                Some((stored, keys))
+            }
+            None => None,
+        };
+
+        let mut published = Vec::new();
+        for (s, owner, dest) in plan {
+            s.temp
+                .persist_noclobber(&dest)
+                .map_err(|e| ApiError::internal(format!("{}: {}", dest.display(), e.error)))?;
+            let m = s.contents.manifest;
+            published.push((owner, m.name, m.version_number));
+        }
+        let mut metadata_updated = Vec::new();
+        if let Some((stored, keys)) = merged {
+            let text = format!(
+                "# Rewritten by modhost when a publish carries package metadata; comments here are not kept.\n{}",
+                metadata::to_yaml(&stored)
+            );
+            write_atomic(&metadata_path, text.as_bytes()).map_err(ApiError::internal)?;
+            metadata_updated = keys;
+        }
+        Ok(Outcome { published, metadata_updated })
+    }
+
+    fn stage(&self, upload: NamedTempFile) -> Result<(Vec<Staged>, Option<Metadata>), ApiError> {
+        let invalid = |file: &str, error: String| {
+            ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "the upload is not valid")
+                .with_files(vec![FileError { file: file.into(), error }])
+        };
+        let open = |path: &Path| File::open(path).map(BufReader::new).map_err(ApiError::internal);
+        let mut zip =
+            ZipArchive::new(open(upload.path())?).map_err(|e| invalid("upload", format!("not a readable zip: {e}")))?;
+
+        if has_root_manifest(&zip) {
+            drop(zip);
+            let contents = read_contents(open(upload.path())?).map_err(|e| invalid("upload", e))?;
+            let staged = Staged { temp: upload.into_temp_path(), label: "upload".into(), file_name: None, contents };
+            return Ok((vec![staged], None));
+        }
+
+        let mut staged = Vec::new();
+        let mut errors = Vec::new();
+        let mut metadata: Option<Metadata> = None;
+        for i in 0..zip.len() {
+            let mut entry = zip.by_index(i).map_err(|e| invalid("upload", e.to_string()))?;
+            let name = entry.name().map_err(|e| invalid("upload", e.to_string()))?.into_owned();
+            if entry.is_dir() || name.contains(['/', '\\']) {
+                continue;
+            }
+            let lower = name.to_ascii_lowercase();
+            if lower.ends_with(".zip") {
+                let temp = temp_in(&self.dir).map_err(ApiError::internal)?;
+                let copied = std::io::copy(&mut (&mut entry).take(self.limit + 1), &mut temp.as_file())
+                    .map_err(|e| invalid(&name, e.to_string()))?;
+                if copied > self.limit {
+                    errors.push(FileError { file: name, error: format!("larger than {} MiB", self.limit >> 20) });
+                    continue;
+                }
+                match read_contents(open(temp.path())?) {
+                    Ok(contents) => staged.push(Staged {
+                        temp: temp.into_temp_path(),
+                        label: name.clone(),
+                        file_name: Some(name),
+                        contents,
+                    }),
+                    Err(error) => errors.push(FileError { file: name, error }),
+                }
+            } else if lower == "packages.json" || lower == "packages.yaml" {
+                let mut buf = Vec::new();
+                (&mut entry).take(METADATA_CAP + 1).read_to_end(&mut buf).map_err(|e| invalid(&name, e.to_string()))?;
+                let parsed = if buf.len() as u64 > METADATA_CAP {
+                    Err("larger than 1 MiB".to_string())
+                } else if lower.ends_with(".json") {
+                    metadata::parse_json(&buf)
+                } else {
+                    std::str::from_utf8(&buf).map_err(|e| e.to_string()).and_then(metadata::parse_yaml)
+                };
+                match parsed {
+                    Ok(m) => metadata::merge(metadata.get_or_insert_default(), m),
+                    Err(error) => errors.push(FileError { file: name, error }),
+                }
+            }
+        }
+        if !errors.is_empty() {
+            return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "the upload is not valid").with_files(errors));
+        }
+        if staged.is_empty() && metadata.is_none() {
+            return Err(invalid(
+                "upload",
+                "neither a package (manifest.json at its root) nor a bundle of package zips and packages.json".into(),
+            ));
+        }
+        Ok((staged, metadata))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Publisher;
+    use crate::testutil::*;
+    use axum::extract::Request;
+    use serde_json::{Value, json};
+
+    const TOKEN: &str = "token-for-team-0001";
+    const ANY: &str = "token-for-anyone-01";
+
+    async fn server() -> TestServer {
+        TestServer::new(
+            |c| {
+                c.publishers = vec![
+                    Publisher { name: "team".into(), token: TOKEN.into(), owners: vec!["Team".into()] },
+                    Publisher { name: "admin".into(), token: ANY.into(), owners: vec!["*".into()] },
+                ];
+            },
+            &[("valheim/Team-Old-1.0.0.zip", package_zip("Old", "1.0.0", &[]))],
+        )
+        .await
+    }
+
+    async fn post(s: &TestServer, query: &str, token: Option<&str>, body: Vec<u8>) -> TestResponse {
+        let mut req = Request::post(format!("/api/v2/communities/valheim/packages{query}"));
+        if let Some(token) = token {
+            req = req.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
+        s.send(req.body(Body::from(body)).unwrap()).await
+    }
+
+    fn leftovers(s: &TestServer) -> Vec<String> {
+        std::fs::read_dir(s.packages().join("valheim"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with('.'))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn needs_a_known_token() {
+        let s = server().await;
+        let zip = package_zip("New", "1.0.0", &[]);
+        assert_eq!(post(&s, "", None, zip.clone()).await.status, StatusCode::UNAUTHORIZED);
+        let bad = post(&s, "", Some("wrong-token-000000"), zip.clone()).await;
+        assert_eq!(bad.status, StatusCode::UNAUTHORIZED);
+        assert!(bad.json()["error"].as_str().unwrap().contains("Bearer"));
+        let other_owner = post(&s, "?owner=Someone", Some(TOKEN), zip).await;
+        assert_eq!(other_owner.status, StatusCode::FORBIDDEN);
+        let none = TestServer::new(|_| {}, &[("valheim/Team-Old-1.0.0.zip", package_zip("Old", "1.0.0", &[]))]).await;
+        assert_eq!(post(&none, "", Some(TOKEN), package_zip("X", "1.0.0", &[])).await.status, StatusCode::UNAUTHORIZED);
+        assert!(leftovers(&s).is_empty());
+    }
+
+    #[tokio::test]
+    async fn single_package_is_listed_at_once() {
+        let s = server().await;
+        let m = manifest_with("New", "1.0.0", json!({"load_priority": 3, "incompatibilities": ["Team-Old"]}));
+        let res = post(&s, "", Some(TOKEN), package_zip_with(&m, &[])).await;
+        assert_eq!(res.status, StatusCode::CREATED, "{}", res.text());
+        let body = res.json();
+        assert_eq!(body["published"][0]["full_name"], "Team-New-1.0.0");
+        assert_eq!(body["published"][0]["load_priority"], 3);
+        assert_eq!(body["metadata_updated"], json!([]));
+        assert!(s.packages().join("valheim/Team-New-1.0.0.zip").exists());
+        assert!(leftovers(&s).is_empty());
+
+        let listing: Vec<Value> = s.get("/c/valheim/api/v1/package/").await.json_as();
+        assert!(listing.iter().any(|p| p["full_name"] == "Team-New"));
+
+        let again = post(&s, "", Some(TOKEN), package_zip_with(&m, &[])).await;
+        assert_eq!(again.status, StatusCode::CONFLICT);
+        assert_eq!(again.json()["files"][0]["error"], "Team-New-1.0.0 already exists");
+        let existing = post(&s, "", Some(TOKEN), package_zip("Old", "1.0.0", &[])).await;
+        assert_eq!(existing.status, StatusCode::CONFLICT);
+
+        let admin_needs_owner = post(&s, "", Some(ANY), package_zip("Other", "1.0.0", &[])).await;
+        assert_eq!(admin_needs_owner.status, StatusCode::UNPROCESSABLE_ENTITY);
+        let admin = post(&s, "?owner=Guest", Some(ANY), package_zip("Other", "1.0.0", &[])).await;
+        assert_eq!(admin.status, StatusCode::CREATED, "{}", admin.text());
+        assert!(s.packages().join("valheim/Guest-Other-1.0.0.zip").exists());
+    }
+
+    #[tokio::test]
+    async fn bundle_with_metadata() {
+        let s = server().await;
+        let bundle = zip_bytes(&[
+            ("Team-One-1.0.0.zip", &package_zip("One", "1.0.0", &[])),
+            ("two.zip", &package_zip("Two", "2.0.0", &["Team-One-1.0.0"])),
+            (
+                "packages.json",
+                br#"{"Team-One": {"categories": ["Tools"], "pinned": true}, "Team-Old": {"deprecated": true}}"#,
+            ),
+            ("notes/readme.txt", b"ignored"),
+        ]);
+        let res = post(&s, "", Some(TOKEN), bundle).await;
+        assert_eq!(res.status, StatusCode::CREATED, "{}", res.text());
+        let body = res.json();
+        let published: Vec<&str> =
+            body["published"].as_array().unwrap().iter().map(|v| v["full_name"].as_str().unwrap()).collect();
+        assert_eq!(published, ["Team-One-1.0.0", "Team-Two-2.0.0"]);
+        assert_eq!(body["metadata_updated"], json!(["Team-Old", "Team-One"]));
+
+        let yaml = std::fs::read_to_string(s.packages().join("valheim/packages.yaml")).unwrap();
+        let stored = metadata::parse_yaml(&yaml).unwrap();
+        assert_eq!(stored["Team-One"].categories.as_deref(), Some(&["Tools".to_string()][..]));
+        assert_eq!(stored["Team-Old"].deprecated, Some(true));
+
+        let one = s.get("/api/v2/communities/valheim/packages/Team/One").await.json();
+        assert_eq!((one["is_pinned"].as_bool(), one["categories"][0]["slug"].as_str()), (Some(true), Some("tools")));
+        assert_eq!(s.get("/api/v2/communities/valheim/packages/Team/Old").await.json()["is_deprecated"], true);
+
+        let metadata_only = zip_bytes(&[("packages.yaml", b"Team-One:\n  pinned: false\n")]);
+        let res = post(&s, "", Some(TOKEN), metadata_only).await;
+        assert_eq!(res.status, StatusCode::CREATED, "{}", res.text());
+        let one = s.get("/api/v2/communities/valheim/packages/Team/One").await.json();
+        assert_eq!((one["is_pinned"].as_bool(), one["categories"][0]["name"].as_str()), (Some(false), Some("Tools")));
+        assert!(leftovers(&s).is_empty());
+    }
+
+    #[tokio::test]
+    async fn invalid_uploads_write_nothing() {
+        let s = server().await;
+        let before = std::fs::read_dir(s.packages().join("valheim")).unwrap().count();
+        let bundle = zip_bytes(&[
+            ("Team-Good-1.0.0.zip", &package_zip("Good", "1.0.0", &[])),
+            ("Team-Bad-1.0.0.zip", &zip_bytes(&[("manifest.json", b"{}")])),
+            ("packages.json", br#"{"not an id": {}}"#),
+        ]);
+        let res = post(&s, "", Some(TOKEN), bundle).await;
+        assert_eq!(res.status, StatusCode::UNPROCESSABLE_ENTITY);
+        let body = res.json();
+        let files: Vec<&str> = body["files"].as_array().unwrap().iter().map(|f| f["file"].as_str().unwrap()).collect();
+        assert_eq!(files, ["Team-Bad-1.0.0.zip", "packages.json"]);
+
+        let forbidden_meta = zip_bytes(&[
+            ("Team-Good-1.0.0.zip", &package_zip("Good", "1.0.0", &[])),
+            ("packages.json", br#"{"Other-Mod": {"pinned": true}}"#),
+        ]);
+        assert_eq!(post(&s, "", Some(TOKEN), forbidden_meta).await.status, StatusCode::FORBIDDEN);
+        assert_eq!(post(&s, "", Some(TOKEN), b"not a zip".to_vec()).await.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(post(&s, "", Some(TOKEN), Vec::new()).await.status, StatusCode::BAD_REQUEST);
+        let empty_bundle = zip_bytes(&[("readme.txt", b"hi")]);
+        assert_eq!(post(&s, "", Some(TOKEN), empty_bundle).await.status, StatusCode::UNPROCESSABLE_ENTITY);
+        let twice = zip_bytes(&[
+            ("Team-Dup-1.0.0.zip", &package_zip("Dup", "1.0.0", &[])),
+            ("dup.zip", &package_zip("Dup", "1.0.0", &[])),
+        ]);
+        assert_eq!(post(&s, "", Some(TOKEN), twice).await.status, StatusCode::UNPROCESSABLE_ENTITY);
+        let unknown = Request::post("/api/v2/communities/nope/packages")
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .body(Body::from(package_zip("X", "1.0.0", &[])))
+            .unwrap();
+        assert_eq!(s.send(unknown).await.status, StatusCode::NOT_FOUND);
+
+        assert_eq!(std::fs::read_dir(s.packages().join("valheim")).unwrap().count(), before);
+    }
+
+    #[tokio::test]
+    async fn upload_size_is_limited() {
+        let s = TestServer::new(
+            |c| {
+                c.max_upload_mb = 1;
+                c.publishers = vec![Publisher { name: "t".into(), token: TOKEN.into(), owners: vec!["Team".into()] }];
+            },
+            &[("valheim/Team-Old-1.0.0.zip", package_zip("Old", "1.0.0", &[]))],
+        )
+        .await;
+        let res = post(&s, "", Some(TOKEN), vec![0u8; (1 << 20) + 1]).await;
+        assert_eq!(res.status, StatusCode::PAYLOAD_TOO_LARGE);
+        assert!(leftovers(&s).is_empty());
+    }
+}

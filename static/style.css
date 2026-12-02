@@ -1,0 +1,134 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f6f7f9;
+  --panel: #ffffff;
+  --text: #1d2330;
+  --muted: #687083;
+  --line: #dde1e8;
+  --accent: #2f6fdf;
+  --accent-text: #ffffff;
+  --tag: #e8eefb;
+  --warn: #fbe9e7;
+  --warn-text: #9a2a12;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14171d;
+    --panel: #1c2028;
+    --text: #e4e7ee;
+    --muted: #949bab;
+    --line: #2d3340;
+    --accent: #6d9cf0;
+    --accent-text: #0d1320;
+    --tag: #253250;
+    --warn: #4a2119;
+    --warn-text: #ffb4a1;
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+code { font-family: ui-monospace, Consolas, monospace; font-size: 0.9em; overflow-wrap: anywhere; }
+
+header.site {
+  padding: 12px 24px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  font-weight: 600;
+}
+header.site a { color: var(--text); }
+
+main { max-width: 980px; margin: 0 auto; padding: 24px; }
+
+h1 { margin: 0 0 12px; font-size: 1.7em; }
+h2 { font-size: 1.25em; }
+h3 { margin: 0; font-size: 1.05em; }
+
+.muted { color: var(--muted); font-weight: normal; }
+
+.cards { list-style: none; padding: 0; display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 460px), 1fr)); }
+.card, .packages li, .facts, .markdown, .problems, .changelog {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.card { padding: 16px; }
+.card h2 { margin: 0 0 4px; }
+
+dl.source { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 8px 0 16px; font-size: 0.9em; }
+dl.source dt { color: var(--muted); }
+dl.source dd { margin: 0; }
+
+form.search { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 8px; }
+form.search input { flex: 1 1 240px; }
+input, select, button {
+  font: inherit;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+}
+button, a.button {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+  cursor: pointer;
+}
+a.button { display: inline-block; padding: 6px 14px; border-radius: 6px; font-weight: 600; }
+a.button:hover { text-decoration: none; filter: brightness(1.08); }
+
+.packages { list-style: none; padding: 0; display: grid; gap: 10px; }
+.packages li { display: flex; gap: 14px; padding: 12px; }
+.packages p { margin: 4px 0 0; }
+.icon { border-radius: 6px; flex: none; }
+.meta { color: var(--muted); font-size: 0.88em; }
+
+.tag {
+  display: inline-block;
+  padding: 0 8px;
+  border-radius: 10px;
+  background: var(--tag);
+  font-size: 0.82em;
+}
+.tag.warn { background: var(--warn); color: var(--warn-text); }
+
+.pager { display: flex; gap: 16px; align-items: center; justify-content: center; margin: 20px 0; }
+
+.crumbs { margin: 0 0 12px; }
+.package-head { display: flex; gap: 20px; align-items: flex-start; margin-bottom: 20px; }
+.package-head p { margin: 6px 0; }
+.actions { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+
+dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; padding: 14px 18px; }
+dl.facts dt { color: var(--muted); }
+dl.facts dd { margin: 0; }
+ul.refs { margin: 0; padding-left: 18px; }
+
+.markdown { padding: 4px 22px; margin: 20px 0; overflow-wrap: anywhere; }
+.markdown img { max-width: 100%; }
+.markdown pre { overflow-x: auto; padding: 10px; background: var(--bg); border-radius: 6px; }
+.changelog { padding: 10px 16px; }
+.changelog summary { cursor: pointer; font-weight: 600; }
+.changelog .markdown { border: 0; padding: 0 6px; }
+
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+th { color: var(--muted); font-weight: 600; font-size: 0.9em; }
+.problems { padding: 4px 18px 14px; margin-top: 28px; }
+
+@media (max-width: 600px) {
+  main { padding: 14px; }
+  .package-head { flex-direction: column; }
+}
