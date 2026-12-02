@@ -17,6 +17,12 @@ pub struct Config {
     pub listing_chunk_size: usize,
     pub max_upload_mb: u64,
     pub site_name: String,
+    pub signups: Signups,
+    /// Sign-in identities (`steam:<id64>`, `discord:<id>`, `github:<id>`, `email:<address>`) that are admins.
+    pub admins: Vec<String>,
+    pub behind_proxy: bool,
+    pub auth: AuthConfig,
+    pub email: Option<EmailConfig>,
     pub communities: Vec<CommunityConfig>,
     pub publishers: Vec<Publisher>,
 }
@@ -33,10 +39,74 @@ impl Default for Config {
             listing_chunk_size: 1000,
             max_upload_mb: 512,
             site_name: "Mod Host".into(),
+            signups: Signups::default(),
+            admins: Vec::new(),
+            behind_proxy: false,
+            auth: AuthConfig::default(),
+            email: None,
             communities: Vec::new(),
             publishers: Vec::new(),
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Signups {
+    /// Anyone can create an account; it can upload once an admin approves it.
+    #[default]
+    Approval,
+    /// Only an invite link creates an account.
+    Invite,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AuthConfig {
+    pub steam: Option<SteamAuth>,
+    pub discord: Option<OAuthApp>,
+    pub github: Option<OAuthApp>,
+    pub password: Option<PasswordAuth>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SteamAuth {
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    /// Optional Steam Web API key, used only to show Steam names.
+    #[serde(default)]
+    pub api_key: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OAuthApp {
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub client_id: String,
+    #[serde(default)]
+    pub client_secret: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PasswordAuth {
+    #[serde(default = "yes")]
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EmailConfig {
+    #[serde(default)]
+    pub smtp_url: String,
+    pub from: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -106,6 +176,19 @@ impl Config {
         if let Some(v) = var("MODHOST_DATA_DIR") {
             self.data_dir = v.into();
         }
+        // Secrets, so a container can keep them out of the mounted config file. They fill in sections the config has.
+        if let (Some(v), Some(steam)) = (var("MODHOST_STEAM_API_KEY"), self.auth.steam.as_mut()) {
+            steam.api_key = v;
+        }
+        if let (Some(v), Some(app)) = (var("MODHOST_DISCORD_CLIENT_SECRET"), self.auth.discord.as_mut()) {
+            app.client_secret = v;
+        }
+        if let (Some(v), Some(app)) = (var("MODHOST_GITHUB_CLIENT_SECRET"), self.auth.github.as_mut()) {
+            app.client_secret = v;
+        }
+        if let (Some(v), Some(email)) = (var("MODHOST_SMTP_URL"), self.email.as_mut()) {
+            email.smtp_url = v;
+        }
         Ok(())
     }
 
@@ -146,7 +229,57 @@ impl Config {
                 return Err(format!("publisher {}: owners must be team names or \"*\"", p.name));
             }
         }
+        self.finish_auth()
+    }
+
+    fn finish_auth(&mut self) -> Result<(), String> {
+        let auth = &mut self.auth;
+        if auth.steam.as_ref().is_some_and(|s| !s.enabled) {
+            auth.steam = None;
+        }
+        for (name, app) in [("discord", &mut auth.discord), ("github", &mut auth.github)] {
+            if app.as_ref().is_some_and(|a| !a.enabled) {
+                *app = None;
+            }
+            if let Some(app) = app
+                && (app.client_id.is_empty() || app.client_secret.is_empty())
+            {
+                return Err(format!("[auth.{name}] needs client_id and client_secret"));
+            }
+        }
+        if auth.password.as_ref().is_some_and(|p| !p.enabled) {
+            auth.password = None;
+        }
+        if let Some(email) = &self.email
+            && (email.smtp_url.is_empty() || email.from.is_empty())
+        {
+            return Err("[email] needs smtp_url and from".into());
+        }
+        if auth.password.is_some() && self.email.is_none() {
+            return Err("[auth.password] needs an [email] section, so forgotten passwords can be reset by email".into());
+        }
+        for admin in &mut self.admins {
+            let Some((provider, id)) = admin.split_once(':') else {
+                return Err(format!(
+                    "admin {admin:?} must look like steam:<id>, discord:<id>, github:<id> or email:<address>"
+                ));
+            };
+            if !matches!(provider, "steam" | "discord" | "github" | "email") || id.trim().is_empty() {
+                return Err(format!(
+                    "admin {admin:?} must look like steam:<id>, discord:<id>, github:<id> or email:<address>"
+                ));
+            }
+            if provider == "email" {
+                *admin = admin.to_lowercase();
+            }
+        }
         Ok(())
+    }
+
+    /// Whether anyone can sign in at all; without a method the site has no accounts.
+    pub fn sign_in_enabled(&self) -> bool {
+        let a = &self.auth;
+        a.steam.is_some() || a.discord.is_some() || a.github.is_some() || a.password.is_some()
     }
 
     pub fn community(&self, id: &str) -> Option<&CommunityConfig> {
@@ -167,7 +300,7 @@ pub fn is_http_url(s: &str) -> bool {
     rest.is_some_and(|r| !r.is_empty() && !r.starts_with('/') && !r.chars().any(char::is_whitespace))
 }
 
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
@@ -200,5 +333,46 @@ mod tests {
         assert_eq!(ok.public_url, "https://mods.example.com");
         assert_eq!(ok.publisher("0123456789abcdef").unwrap().sole_owner(), Some("Me"));
         assert!(ok.publisher("0123456789abcdeX").is_none());
+    }
+
+    #[test]
+    fn auth_settings() {
+        let parse = |text: &str| -> Result<Config, String> {
+            let mut c: Config = toml::from_str(text).map_err(|e| e.to_string())?;
+            c.finish().map(|_| c)
+        };
+        let off = parse("").unwrap();
+        assert!(!off.sign_in_enabled());
+        assert_eq!(off.signups, Signups::Approval);
+
+        let on = parse(
+            r#"
+            signups = "invite"
+            admins = ["steam:76561198000000000", "email:Me@Example.com"]
+            [auth.steam]
+            [auth.github]
+            client_id = "id"
+            client_secret = "secret"
+            [auth.discord]
+            enabled = false
+            [auth.password]
+            [email]
+            smtp_url = "smtp://localhost:1025"
+            from = "Mods <mods@example.com>"
+            "#,
+        )
+        .unwrap();
+        assert!(on.sign_in_enabled());
+        assert_eq!(on.signups, Signups::Invite);
+        assert!(on.auth.steam.is_some() && on.auth.github.is_some() && on.auth.password.is_some());
+        assert!(on.auth.discord.is_none(), "a disabled section is dropped");
+        assert_eq!(on.admins[1], "email:me@example.com");
+
+        assert!(parse("[auth.password]").unwrap_err().contains("[email]"));
+        assert!(parse("[auth.github]\nclient_id = \"id\"").unwrap_err().contains("client_secret"));
+        assert!(parse("[email]\nfrom = \"a@b.c\"").unwrap_err().contains("smtp_url"));
+        assert!(parse("admins = [\"76561198000000000\"]").is_err());
+        assert!(parse("admins = [\"twitter:me\"]").is_err());
+        assert!(parse("signups = \"open\"").is_err());
     }
 }

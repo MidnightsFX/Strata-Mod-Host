@@ -1,4 +1,9 @@
+mod account;
+mod admin;
+mod auth;
 mod config;
+mod db;
+mod email;
 mod index;
 mod manifest;
 mod metadata;
@@ -6,6 +11,7 @@ mod package;
 mod pages;
 mod publish;
 mod server;
+mod upload;
 mod urls;
 mod v1;
 mod v2;
@@ -13,6 +19,7 @@ mod v2;
 #[cfg(test)]
 mod testutil;
 
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -29,7 +36,9 @@ Usage: modhost [--config <path>]
 
 The config file defaults to ./modhost.toml when it exists (or MODHOST_CONFIG).
 MODHOST_BIND_ADDRESS, MODHOST_PORT, MODHOST_PUBLIC_URL, MODHOST_PACKAGES_DIR and
-MODHOST_DATA_DIR override the matching settings.";
+MODHOST_DATA_DIR override the matching settings. MODHOST_STEAM_API_KEY,
+MODHOST_DISCORD_CLIENT_SECRET, MODHOST_GITHUB_CLIENT_SECRET and MODHOST_SMTP_URL fill in
+secrets for sections the config file has.";
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -71,11 +80,9 @@ async fn main() -> ExitCode {
         state.config.packages_dir.display()
     );
     tokio::spawn(server::run_rescans(state.clone()));
-    let result = axum::serve(listener, server::router(state.clone()))
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await;
+    let app = server::router(state.clone()).into_make_service_with_connect_info::<SocketAddr>();
+    let result = axum::serve(listener, app).with_graceful_shutdown(shutdown_signal()).await;
+    info!("shutting down");
     state.save_downloads();
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -84,6 +91,20 @@ async fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+async fn shutdown_signal() {
+    // Docker and systemd stop a service with SIGTERM. As PID 1 in a container an unhandled SIGTERM is
+    // ignored, so Docker would kill the server after its timeout and the unsaved download counts with it.
+    #[cfg(unix)]
+    if let Ok(mut term) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = term.recv() => {}
+        }
+        return;
+    }
+    let _ = tokio::signal::ctrl_c().await;
 }
 
 /// The config path to use, or the exit code when the arguments only asked for help or were wrong.

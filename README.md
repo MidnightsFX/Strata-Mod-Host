@@ -8,6 +8,9 @@ serves them:
 - **Its own API (`/api/v2`).** It is community-scoped and has exact package lookups, optional version history,
   READMEs and changelogs, incompatibilities and load priority. It also has a publish endpoint.
 - **Browsable pages.** There is a community list, a searchable package list and package pages with the rendered README.
+- **Accounts and uploads (optional).** People sign in with Steam, Discord, GitHub or an email address and password,
+  form teams, and upload from the site or with an API token. Admins approve accounts, send invites, and deprecate or
+  remove packages.
 
 It is a single binary for Windows and Linux, and can also run in Docker.
 
@@ -20,9 +23,10 @@ cargo build --release
 ```
 
 Open http://localhost:8080. With no config it serves `./packages` on 127.0.0.1:8080 and keeps
-download counts in `./data`. To change settings, copy [modhost.example.toml](modhost.example.toml) to `modhost.toml`.
+download counts and the accounts database in `./data`. To change settings, copy [modhost.example.toml](modhost.example.toml) to `modhost.toml`.
 Five environment variables override the matching settings: `MODHOST_BIND_ADDRESS`, `MODHOST_PORT`, `MODHOST_PUBLIC_URL`,
-`MODHOST_PACKAGES_DIR` and `MODHOST_DATA_DIR`. `MODHOST_CONFIG` names the config file.
+`MODHOST_PACKAGES_DIR` and `MODHOST_DATA_DIR`. `MODHOST_CONFIG` names the config file. Four more fill in sign-in
+secrets (see [Accounts and uploads](#accounts-and-uploads)).
 
 `public_url` matters. Every URL in the listing (downloads, icons, chunks) is absolute and built from it.
 Set it to the address clients use, for example `https://mods.example.com`.
@@ -160,8 +164,9 @@ curl -X POST http://localhost:8080/api/v2/communities/valheim/packages/lookup \
 
 ### Publishing
 
-Add a `[[publishers]]` entry with a token and the owners (teams) it may publish for. `"*"` means any owner.
-Then post a zip as the request body:
+A publish needs a token. Either add a `[[publishers]]` entry to the config with a token and the owners (teams) it may
+publish for (`"*"` means any owner), or, with accounts on, create an API token on your account page; it publishes for
+your teams. Then post a zip as the request body:
 
 ```sh
 # One package. The owner comes from ?owner=, or from the token when it has a single owner.
@@ -182,12 +187,79 @@ An upload with `manifest.json` at its root is one package. Anything else is a bu
 
 A publish is all or nothing. The server answers:
 - `401` without a valid token;
-- `403` when the token may not publish for an owner;
+- `403` when the token may not publish for an owner, or its account is waiting for approval or disabled;
 - `409` when a version already exists (versions cannot be replaced);
 - `413` when the upload is larger than `max_upload_mb`;
 - `422` with an error per file when something is invalid.
 
 On success it answers `201` with `{"published": [versions], "metadata_updated": ["Owner-Name"]}`. The packages are listed at once.
+
+## Accounts and uploads
+
+Accounts are off until the config turns on a sign-in method. Without one the site has no sign-in link and only
+`[[publishers]]` tokens can publish, as before.
+
+```toml
+signups = "approval"        # anyone can sign up and waits for an admin; or "invite": only invite links create accounts
+admins = ["steam:76561198000000000", "email:me@example.com"]
+
+[auth.steam]                # each [auth.*] section turns that method on; enabled = false turns it off again
+
+[auth.discord]
+client_id = "123456789012345678"
+client_secret = "..."       # or MODHOST_DISCORD_CLIENT_SECRET
+
+[auth.github]
+client_id = "Iv1...."
+client_secret = "..."       # or MODHOST_GITHUB_CLIENT_SECRET
+
+[auth.password]             # needs [email], so forgotten passwords can be reset
+
+[email]
+smtp_url = "smtps://user:password@smtp.example.com:465"   # or MODHOST_SMTP_URL
+from = "Mod Host <mods@example.com>"
+```
+
+**Setting up each method.** Sign-in only works when `public_url` is the address people open in their browser.
+- **Steam** needs nothing registered. An optional `api_key` (a [Steam Web API key](https://steamcommunity.com/dev/apikey),
+  or `MODHOST_STEAM_API_KEY`) shows Steam names; without it new accounts are named like `Steam_user_5678`, after the
+  end of the SteamID.
+- **Discord:** create an application in the [Discord developer portal](https://discord.com/developers/applications). Under
+  OAuth2, add the redirect `{public_url}/auth/discord/callback` and copy the client id and secret.
+- **GitHub:** create an OAuth app under Settings → Developer settings → [OAuth Apps](https://github.com/settings/developers)
+  with the callback URL `{public_url}/auth/github/callback`, then copy the client id and generate a secret.
+- **Email and password:** sign-up sends a confirmation link (valid 24 hours), and the account cannot sign in until it is
+  opened. "Forgot your password?" sends a single-use reset link (valid 1 hour) and signs the account out everywhere.
+  Failed sign-ins are limited to 10 per account and per client in 15 minutes, and emails to 3 per address.
+  Behind a reverse proxy, set `behind_proxy = true` so these limits use the client's address from `X-Forwarded-For`.
+
+**Who can upload.** A new account starts out waiting. It can sign in and see its account page, but cannot create teams,
+tokens or uploads until an admin approves it on `/admin/`. An invite link, which an admin creates on `/admin/`, works once
+for 7 days and creates an approved account in either mode. In `invite` mode, signing up without one is refused.
+
+**Admins** are listed by sign-in identity: `steam:<SteamID64>`, `discord:<user id>`, `github:<user id>` or
+`email:<address>` (counted once the address is confirmed). Your account page shows your identities to copy from.
+Admins are always approved.
+
+**Teams.** A team's name is the owner in `Owner-Name-1.2.3`, so members can publish packages with that owner.
+Any approved user can create a team, and team owners add members by username. A name that matches an owner already on the
+server (a package or a `[[publishers]]` owner) is reserved. Only an admin can create that team and give it to someone,
+which is how existing packages get a team that can update them.
+
+**Uploading.** `/c/{community}/upload/` takes a zip (one package, or a bundle as for the API) for one of your teams.
+For scripts, create an API token on your account page: it starts with `mh_`, is shown once, and works with the publish API
+for your teams until you revoke it. Versions go live at once.
+
+**Moderation.** Team members and admins can deprecate or undeprecate a package on its page, which updates
+`packages.yaml`. Admins can remove a version: its zip moves to `<data_dir>/removed/<community>/`, from where it can be
+put back by hand. On `/admin/` admins also disable accounts (which signs them out and revokes their tokens), create teams
+for users, and see the last 50 uploads.
+
+**Data.** Accounts, sessions, teams, tokens and the upload log are in `<data_dir>/modhost.db` (SQLite). Back it up with
+the server stopped, or with `sqlite3 modhost.db ".backup backup.db"` while it runs. Sessions, API tokens, invites and
+email links are stored only as SHA-256 hashes, and passwords as Argon2id hashes. Sign-in cookies are `HttpOnly` and
+`SameSite=Lax`, and `Secure` when `public_url` is https. Every form carries a per-session token and must come from
+`public_url`'s origin.
 
 ## Pages
 
@@ -196,6 +268,11 @@ On success it answers `201` with `{"published": [versions], "metadata_updated": 
 | `/` | communities and the URLs to add them to a mod manager |
 | `/c/{community}/` | packages with search, category filter, sort, paging, and the skipped files |
 | `/c/{community}/p/{owner}/{name}/` | the README, linked dependencies, incompatibilities, load priority, the changelog and every version with download links |
+| `/signin/`, `/signup/`, `/forgot/` | signing in, creating a password account, resetting a password |
+| `/account/` | username, sign-in methods, email and password, teams and API tokens |
+| `/teams/{name}/` | a team's members and packages |
+| `/upload/`, `/c/{community}/upload/` | uploading a package |
+| `/admin/` | accounts, invites, teams and recent uploads (admins only) |
 
 README and changelog markdown comes from uploaded packages, so it is sanitized before rendering.
 
@@ -210,22 +287,38 @@ docker run -d --name modhost -p 8080:8080 \
 ```
 
 To use a config file, mount it at `/config/modhost.toml`. The image runs as user 10001. On Linux,
-give it write access to the mounted folders (for publishing and download counts), or start it with `--user $(id -u):$(id -g)`.
+give it write access to the mounted folders (for publishing, download counts and the accounts database), or start it
+with `--user $(id -u):$(id -g)`. Pass sign-in secrets as `-e MODHOST_DISCORD_CLIENT_SECRET=...` and the like rather than
+writing them into the mounted config.
 
-```yaml
-# compose.yaml
-services:
-  modhost:
-    build: .
-    ports: ["8080:8080"]
-    environment:
-      MODHOST_PUBLIC_URL: https://mods.example.com
-    volumes:
-      - ./packages:/packages
-      - ./data:/data
-      - ./modhost.toml:/config/modhost.toml:ro
-    restart: unless-stopped
+### Docker Compose
+
+[examples/compose](examples/compose) is a ready-to-run setup with a Valheim community:
+
 ```
+examples/compose/
+  compose.yaml                 builds the image, serves on port 8080, keeps download counts and accounts in a named volume
+  modhost.toml                 the Valheim community: name, wiki link, categories; sign-in settings commented out
+  .env.example                 sign-in secrets; copy it to .env
+  packages/valheim/
+    packages.yaml              categories and pinning for packages in the folder
+```
+
+```sh
+cd examples/compose
+docker compose up -d --build
+```
+
+Copy package zips into `packages/valheim/`, named like `ValheimModding-Jotunn-2.30.3.zip`. They are listed
+within 30 seconds at http://localhost:8080/c/valheim/. The Valheim listing URL for Steam Mod Manager is
+`http://localhost:8080/c/valheim/api/v1/package-listing-index/`.
+
+To add another community, create its folder next to `valheim`; it is listed on the next scan. For a display
+name and categories, also add a `[[communities]]` entry to `modhost.toml` and run `docker compose restart`. For other machines,
+set `MODHOST_PUBLIC_URL` in `compose.yaml` to the HTTPS address in front of the server.
+
+To let people sign in and upload, uncomment the `[auth.*]` sections you want in `modhost.toml` and add yourself to
+`admins`. Put the secrets in `.env` (copy `.env.example`; git ignores `.env`) and run `docker compose up -d`.
 
 ## Add it to Steam Mod Manager
 
@@ -251,7 +344,7 @@ mods.example.com {
 ## Development
 
 ```sh
-cargo test      # unit tests, offline
+cargo test      # unit tests, offline; Steam, Discord, GitHub and mail are replaced by local stand-ins
 cargo clippy --all-targets
 ```
 

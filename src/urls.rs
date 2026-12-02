@@ -15,6 +15,20 @@ impl Urls {
         format!("{}/", self.base)
     }
 
+    /// A page of this site, from its path (`/account/`).
+    pub fn path(&self, path: &str) -> String {
+        format!("{}{path}", self.base)
+    }
+
+    /// `scheme://host[:port]`, what browsers send as `Origin`.
+    pub fn origin(&self) -> &str {
+        let after_scheme = self.base.find("://").map_or(0, |i| i + 3);
+        match self.base[after_scheme..].find('/') {
+            Some(slash) => &self.base[..after_scheme + slash],
+            None => &self.base,
+        }
+    }
+
     pub fn stylesheet(&self) -> String {
         format!("{}/static/style.css", self.base)
     }

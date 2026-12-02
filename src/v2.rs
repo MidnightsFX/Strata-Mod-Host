@@ -75,6 +75,18 @@ impl ApiError {
         self.files = files;
         self
     }
+
+    pub fn status(&self) -> StatusCode {
+        self.status
+    }
+
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    pub fn files(&self) -> &[FileError] {
+        &self.files
+    }
 }
 
 impl IntoResponse for ApiError {
@@ -152,12 +164,6 @@ pub struct VersionOut<'a> {
     file_size: u64,
     downloads: u64,
     date_created: String,
-}
-
-impl VersionOut<'_> {
-    pub fn full_name(&self) -> &str {
-        self.full_name
-    }
 }
 
 fn community_out<'a>(urls: &Urls, c: &'a Community) -> CommunityOut<'a> {

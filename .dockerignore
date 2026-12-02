@@ -2,4 +2,5 @@ target
 packages
 data
 modhost.toml
+examples
 .git

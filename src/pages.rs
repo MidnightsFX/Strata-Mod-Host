@@ -11,6 +11,7 @@ use maud::{DOCTYPE, Markup, PreEscaped, html};
 use pulldown_cmark::{Options, Parser};
 use serde::Deserialize;
 
+use crate::auth::{MaybeViewer, Viewer, csrf_field};
 use crate::index::{Community, Package, Search, Sort, sha256_hex};
 use crate::manifest::PackageRef;
 use crate::server::AppState;
@@ -34,7 +35,8 @@ async fn stylesheet() -> Response {
     (headers, STYLE).into_response()
 }
 
-fn layout(state: &AppState, title: &str, body: Markup) -> Html<String> {
+fn layout(state: &AppState, viewer: Option<&Viewer>, title: &str, body: Markup) -> Html<String> {
+    let path = |p: &str| state.urls.path(p);
     Html(
         html! {
             (DOCTYPE)
@@ -46,7 +48,22 @@ fn layout(state: &AppState, title: &str, body: Markup) -> Html<String> {
                     link rel="stylesheet" href={ (state.urls.stylesheet()) "?v=" (*STYLE_VERSION) };
                 }
                 body {
-                    header.site { a href=(state.urls.home()) { (state.config.site_name) } }
+                    header.site {
+                        a.brand href=(state.urls.home()) { (state.config.site_name) }
+                        nav.user {
+                            @if let Some(v) = viewer {
+                                @if v.active() { a href=(path("/upload/")) { "Upload" } }
+                                @if v.is_admin { a href=(path("/admin/")) { "Admin" } }
+                                a href=(path("/account/")) { (v.user.username) }
+                                form.inline method="post" action=(path("/signout")) {
+                                    (csrf_field(v))
+                                    button.link type="submit" { "Sign out" }
+                                }
+                            } @else if state.config.sign_in_enabled() {
+                                a href=(path("/signin/")) { "Sign in" }
+                            }
+                        }
+                    }
                     main { (body) }
                 }
             }
@@ -55,9 +72,34 @@ fn layout(state: &AppState, title: &str, body: Markup) -> Html<String> {
     )
 }
 
-pub fn not_found(state: &AppState, message: &str) -> Response {
-    let body = html! { h1 { "Not found" } p { (message) } };
-    (StatusCode::NOT_FOUND, layout(state, "Not found", body)).into_response()
+/// A page that can differ per signed-in person, so shared caches must not keep it.
+pub fn page(state: &AppState, viewer: Option<&Viewer>, title: &str, body: Markup) -> Response {
+    ([(header::CACHE_CONTROL, "private, no-cache")], layout(state, viewer, title, body)).into_response()
+}
+
+/// A page with account details, tokens or forms; nothing may keep a copy.
+pub fn private_page(state: &AppState, viewer: Option<&Viewer>, title: &str, body: Markup) -> Response {
+    ([(header::CACHE_CONTROL, "no-store")], layout(state, viewer, title, body)).into_response()
+}
+
+pub fn message(state: &AppState, viewer: Option<&Viewer>, status: StatusCode, title: &str, text: &str) -> Response {
+    let body = html! { h1 { (title) } p { (text) } };
+    let mut res = private_page(state, viewer, title, body);
+    *res.status_mut() = status;
+    res
+}
+
+pub fn not_found(state: &AppState, viewer: Option<&Viewer>, text: &str) -> Response {
+    message(state, viewer, StatusCode::NOT_FOUND, "Not found", text)
+}
+
+/// A short status line from a `?n=` code; codes map to fixed texts, so nothing from the URL is shown.
+pub fn notice(text: Option<(&str, bool)>) -> Markup {
+    html! {
+        @if let Some((text, error)) = text {
+            @if error { p.error { (text) } } @else { p.notice { (text) } }
+        }
+    }
 }
 
 /// README and CHANGELOG markdown comes from uploaded packages, so the HTML is sanitized.
@@ -68,7 +110,7 @@ pub fn render_markdown(markdown: &str) -> String {
     ammonia::clean(&html)
 }
 
-async fn home(State(state): State<Arc<AppState>>) -> Html<String> {
+async fn home(State(state): State<Arc<AppState>>, MaybeViewer(viewer): MaybeViewer) -> Response {
     let index = state.index();
     let body = html! {
         h1 { "Communities" }
@@ -88,7 +130,7 @@ async fn home(State(state): State<Arc<AppState>>) -> Html<String> {
             }
         }
     };
-    layout(&state, "Communities", body)
+    page(&state, viewer.as_ref(), "Communities", body)
 }
 
 fn source_urls(state: &AppState, c: &Community) -> Markup {
@@ -113,12 +155,13 @@ struct PageQuery {
 
 async fn community_page(
     State(state): State<Arc<AppState>>,
+    MaybeViewer(viewer): MaybeViewer,
     Path(c): Path<String>,
     Query(query): Query<PageQuery>,
 ) -> Response {
     let index = state.index();
     let Some(community) = index.community(&c) else {
-        return not_found(&state, &format!("There is no community {c}."));
+        return not_found(&state, viewer.as_ref(), &format!("There is no community {c}."));
     };
     let sort = query.sort.as_deref().and_then(Sort::parse).unwrap_or_default();
     let page = query.page.as_deref().and_then(|p| p.parse().ok()).filter(|&p| p >= 1).unwrap_or(1);
@@ -134,6 +177,9 @@ async fn community_page(
 
     let body = html! {
         h1 { (community.name) }
+        @if viewer.as_ref().is_some_and(Viewer::active) {
+            p { a.button href=(state.urls.path(&format!("/c/{c}/upload/"))) { "Upload a package" } }
+        }
         (source_urls(&state, community))
         form.search method="get" action=(state.urls.community_page(&c)) {
             input type="search" name="q" value=(query.q) placeholder="Search packages" aria-label="Search packages";
@@ -176,7 +222,7 @@ async fn community_page(
             }
         }
     };
-    layout(&state, &community.name, body).into_response()
+    self::page(&state, viewer.as_ref(), &community.name, body)
 }
 
 fn sort_label(sort: Sort) -> &'static str {
@@ -215,18 +261,22 @@ fn package_row(state: &AppState, c: &Community, p: &Package) -> Markup {
 
 async fn package_page(
     State(state): State<Arc<AppState>>,
+    MaybeViewer(viewer): MaybeViewer,
     Path((c, owner, name)): Path<(String, String, String)>,
 ) -> Response {
     let index = state.index();
     let Some(community) = index.community(&c) else {
-        return not_found(&state, &format!("There is no community {c}."));
+        return not_found(&state, viewer.as_ref(), &format!("There is no community {c}."));
     };
     let Some(p) = community.package(&owner, &name) else {
-        return not_found(&state, &format!("{} has no package {owner}-{name}.", community.name));
+        return not_found(&state, viewer.as_ref(), &format!("{} has no package {owner}-{name}.", community.name));
     };
     let latest = p.latest();
     let m = latest.file.manifest();
     let download = |v: &str| state.urls.download(&c, &p.owner, &p.name, v);
+    let manage = |action: &str| state.urls.path(&format!("/c/{c}/p/{}/{}/{action}", p.owner, p.name));
+    let can_deprecate = viewer.as_ref().is_some_and(|v| v.is_admin || v.member_of(&p.owner));
+    let admin = viewer.as_ref().filter(|v| v.is_admin);
 
     let body = html! {
         p.crumbs { a href=(state.urls.community_page(&c)) { (community.name) } }
@@ -244,6 +294,13 @@ async fn package_page(
                     @for cat in &p.categories { span.tag { (cat) } " " }
                     @if p.deprecated { span.tag.warn { "Deprecated" } }
                     @if p.nsfw { span.tag.warn { "NSFW" } }
+                }
+                @if let Some(v) = viewer.as_ref().filter(|_| can_deprecate) {
+                    form.inline method="post" action=(manage("deprecate")) {
+                        (csrf_field(v))
+                        input type="hidden" name="deprecated" value=(if p.deprecated { "false" } else { "true" });
+                        button.secondary type="submit" { @if p.deprecated { "Undeprecate" } @else { "Deprecate" } }
+                    }
                 }
             }
         }
@@ -270,7 +327,12 @@ async fn package_page(
         section {
             h2 { "Versions" }
             table.versions {
-                thead { tr { th { "Version" } th { "Released" } th { "Downloads" } th { "Size" } th {} } }
+                thead {
+                    tr {
+                        th { "Version" } th { "Released" } th { "Downloads" } th { "Size" } th {}
+                        @if admin.is_some() { th {} }
+                    }
+                }
                 tbody {
                     @for v in &p.versions {
                         @let vn = &v.file.manifest().version_number;
@@ -280,13 +342,24 @@ async fn package_page(
                             td { (v.downloads) }
                             td { (human_size(v.file.file_size)) }
                             td { a href=(download(vn)) { "Download" } }
+                            @if let Some(admin) = admin {
+                                td {
+                                    details.remove {
+                                        summary { "Remove" }
+                                        form method="post" action=(manage(&format!("{vn}/remove"))) {
+                                            (csrf_field(admin))
+                                            button.danger type="submit" { "Remove " (vn) " from the server" }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
     };
-    layout(&state, &p.full_name, body).into_response()
+    page(&state, viewer.as_ref(), &p.full_name, body)
 }
 
 /// Dependency or incompatibility strings, linked when this community has the package.

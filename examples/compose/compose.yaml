@@ -1,0 +1,33 @@
+# Run from this folder:
+#
+#   docker compose up -d --build
+#
+# Then open http://localhost:8080. Zips dropped into packages/valheim/ are listed within 30 seconds.
+name: modhost
+
+services:
+  modhost:
+    build: ../..
+    image: steam-modhost
+    ports:
+      - "8080:8080"
+    environment:
+      # The address mod managers use to reach the server; every URL in the listing is built from it.
+      # Change it with the host port, or to https://mods.example.com behind a reverse proxy.
+      MODHOST_PUBLIC_URL: http://localhost:8080
+      # Sign-in secrets from .env next to this file (copy .env.example). Unset ones are ignored.
+      MODHOST_STEAM_API_KEY: ${MODHOST_STEAM_API_KEY:-}
+      MODHOST_DISCORD_CLIENT_SECRET: ${MODHOST_DISCORD_CLIENT_SECRET:-}
+      MODHOST_GITHUB_CLIENT_SECRET: ${MODHOST_GITHUB_CLIENT_SECRET:-}
+      MODHOST_SMTP_URL: ${MODHOST_SMTP_URL:-}
+    volumes:
+      - ./modhost.toml:/config/modhost.toml:ro
+      # The container runs as user 10001. Reading zips needs nothing more, but publishing through
+      # the API on a Linux host needs that user to be able to write here: sudo chown -R 10001 packages
+      - ./packages:/packages
+      # A named volume starts out owned by the container user, so download counts and modhost.db can always be saved.
+      - data:/data
+    restart: unless-stopped
+
+volumes:
+  data:

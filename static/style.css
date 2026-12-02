@@ -10,6 +10,8 @@
   --tag: #e8eefb;
   --warn: #fbe9e7;
   --warn-text: #9a2a12;
+  --ok: #e6f4ea;
+  --ok-text: #1e6b34;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -24,6 +26,8 @@
     --tag: #253250;
     --warn: #4a2119;
     --warn-text: #ffb4a1;
+    --ok: #1a3a24;
+    --ok-text: #a6e0b5;
   }
 }
 
@@ -42,12 +46,18 @@ a:hover { text-decoration: underline; }
 code { font-family: ui-monospace, Consolas, monospace; font-size: 0.9em; overflow-wrap: anywhere; }
 
 header.site {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  align-items: center;
+  justify-content: space-between;
   padding: 12px 24px;
   background: var(--panel);
   border-bottom: 1px solid var(--line);
   font-weight: 600;
 }
 header.site a { color: var(--text); }
+nav.user { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; font-weight: normal; }
 
 main { max-width: 980px; margin: 0 auto; padding: 24px; }
 
@@ -88,6 +98,53 @@ button, a.button {
 }
 a.button { display: inline-block; padding: 6px 14px; border-radius: 6px; font-weight: 600; }
 a.button:hover { text-decoration: none; filter: brightness(1.08); }
+button.secondary, a.button.secondary { background: var(--panel); border-color: var(--line); color: var(--text); }
+button.danger { background: var(--warn-text); border-color: var(--warn-text); color: var(--panel); }
+button.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-weight: normal;
+}
+button.link:hover { text-decoration: underline; }
+header.site button.link { color: var(--text); }
+
+form.inline { display: inline; }
+form.stack { display: grid; gap: 12px; max-width: 420px; margin: 12px 0; }
+form.stack label { display: grid; gap: 4px; }
+form.stack button { justify-self: start; }
+form.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0; }
+form.row input { flex: 1 1 180px; }
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 4px 18px 14px;
+  margin: 20px 0;
+}
+
+.notice, .error { padding: 10px 14px; border-radius: 6px; margin: 12px 0; }
+.notice { background: var(--ok); color: var(--ok-text); }
+.error { background: var(--warn); color: var(--warn-text); }
+.error p, .error ul { margin: 4px 0; }
+
+.signin { display: grid; gap: 10px; max-width: 420px; margin: 16px 0 24px; }
+a.button.provider { text-align: center; }
+
+pre.token {
+  padding: 10px 12px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+details.remove { display: inline-block; }
+details.remove summary { cursor: pointer; color: var(--muted); }
 
 .packages { list-style: none; padding: 0; display: grid; gap: 10px; }
 .packages li { display: flex; gap: 14px; padding: 12px; }

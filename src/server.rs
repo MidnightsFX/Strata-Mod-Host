@@ -10,10 +10,13 @@ use axum::response::{IntoResponse, Redirect, Response};
 use tokio::time::MissedTickBehavior;
 use tracing::{error, warn};
 
+use crate::auth::{AuthStart, Endpoints, MaybeViewer, RateLimiter};
 use crate::config::Config;
+use crate::db::Db;
+use crate::email::Mailer;
 use crate::index::{Index, Scanner, download_key};
 use crate::urls::Urls;
-use crate::{pages, v1, v2};
+use crate::{account, admin, auth, pages, upload, v1, v2};
 
 pub struct AppState {
     pub config: Arc<Config>,
@@ -23,6 +26,18 @@ pub struct AppState {
     downloads: Mutex<Downloads>,
     /// Publishes run one at a time, so two uploads of one version cannot both pass the exists check.
     pub publish_lock: tokio::sync::Mutex<()>,
+    pub db: Db,
+    pub mailer: Mailer,
+    pub http: reqwest::Client,
+    pub endpoints: Endpoints,
+    pub limiter: RateLimiter,
+    pub auth_starts: Mutex<HashMap<String, AuthStart>>,
+}
+
+/// What talks to the outside world; tests swap in a mail catcher and local provider endpoints.
+pub struct Services {
+    pub mailer: Mailer,
+    pub endpoints: Endpoints,
 }
 
 #[derive(Default)]
@@ -34,10 +49,21 @@ struct Downloads {
 
 impl AppState {
     pub fn new(config: Config) -> Result<Arc<AppState>, String> {
+        let mailer = Mailer::from_config(&config)?;
+        AppState::with_services(config, Services { mailer, endpoints: Endpoints::default() })
+    }
+
+    pub fn with_services(config: Config, services: Services) -> Result<Arc<AppState>, String> {
         for dir in [&config.packages_dir, &config.data_dir] {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
         let counts = load_downloads(&downloads_path(&config))?;
+        let db = Db::open(&config.data_dir.join("modhost.db"))?;
+        let http = reqwest::Client::builder()
+            .user_agent(concat!("modhost/", env!("CARGO_PKG_VERSION")))
+            .timeout(Duration::from_secs(20))
+            .build()
+            .map_err(|e| format!("setting up the HTTP client: {e}"))?;
         let config = Arc::new(config);
         let urls = Urls::new(&config.public_url);
         Ok(Arc::new(AppState {
@@ -45,6 +71,12 @@ impl AppState {
             index: RwLock::new(Arc::new(Index::empty())),
             downloads: Mutex::new(Downloads { counts, ..Default::default() }),
             publish_lock: tokio::sync::Mutex::new(()),
+            db,
+            mailer: services.mailer,
+            http,
+            endpoints: services.endpoints,
+            limiter: RateLimiter::default(),
+            auth_starts: Mutex::new(HashMap::new()),
             config,
             urls,
         }))
@@ -117,11 +149,25 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 pub fn router(state: Arc<AppState>) -> Router {
-    Router::new().merge(pages::routes()).merge(v1::routes()).merge(v2::routes()).fallback(fallback).with_state(state)
+    Router::new()
+        .merge(pages::routes())
+        .merge(v1::routes())
+        .merge(v2::routes())
+        .merge(auth::routes())
+        .merge(account::routes())
+        .merge(admin::routes())
+        .merge(upload::routes())
+        .fallback(fallback)
+        .with_state(state)
 }
 
 /// Thunderstore's URLs end in `/`, and Django redirects the slashless form; so does this server.
-async fn fallback(State(state): State<Arc<AppState>>, method: Method, uri: Uri) -> Response {
+async fn fallback(
+    State(state): State<Arc<AppState>>,
+    MaybeViewer(viewer): MaybeViewer,
+    method: Method,
+    uri: Uri,
+) -> Response {
     let path = uri.path();
     let api = path.starts_with("/api/");
     // `//host` or `/\host` would become a redirect to another site.
@@ -136,7 +182,7 @@ async fn fallback(State(state): State<Arc<AppState>>, method: Method, uri: Uri) 
     if api {
         return v2::ApiError::new(StatusCode::NOT_FOUND, "no such endpoint").into_response();
     }
-    pages::not_found(&state, "There is no page here.")
+    pages::not_found(&state, viewer.as_ref(), "There is no page here.")
 }
 
 pub async fn run_rescans(state: Arc<AppState>) {
@@ -147,5 +193,8 @@ pub async fn run_rescans(state: Arc<AppState>) {
         tick.tick().await;
         state.rescan().await;
         state.save_downloads();
+        if let Err(e) = state.db.purge_expired() {
+            warn!("removing expired sessions and links failed: {e}");
+        }
     }
 }

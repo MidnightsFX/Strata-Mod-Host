@@ -3,3 +3,5 @@
 /data
 # The real config can hold publish tokens.
 /modhost.toml
+/examples/compose/packages/*/*.zip
+/examples/compose/.env

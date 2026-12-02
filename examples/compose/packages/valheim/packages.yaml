@@ -1,0 +1,8 @@
+# Listing details a zip cannot carry, keyed by Owner-Name. Every field is optional, and entries
+# for packages that are not in this folder are ignored.
+denikson-BepInExPack_Valheim:
+  categories: [Libraries]
+  pinned: true
+
+ValheimModding-Jotunn:
+  categories: [Libraries]

@@ -1,0 +1,760 @@
+//! The accounts store (`<data_dir>/modhost.db`): users, their sign-in identities, sessions, API tokens,
+//! teams, invites, email links and the upload log. Secrets handed to people are stored as sha256 hashes.
+
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
+
+use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, params};
+
+pub type DbResult<T> = rusqlite::Result<T>;
+
+const SCHEMA: &str = "
+CREATE TABLE users (
+    id INTEGER PRIMARY KEY,
+    username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    state TEXT NOT NULL CHECK (state IN ('pending', 'active', 'disabled')),
+    created INTEGER NOT NULL
+);
+CREATE TABLE identities (
+    key TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    display TEXT NOT NULL,
+    password_hash TEXT,
+    verified INTEGER,
+    created INTEGER NOT NULL
+);
+CREATE INDEX identities_user ON identities(user_id);
+CREATE TABLE sessions (
+    hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    csrf TEXT NOT NULL,
+    created INTEGER NOT NULL,
+    expires INTEGER NOT NULL
+);
+CREATE TABLE api_tokens (
+    id INTEGER PRIMARY KEY,
+    hash TEXT NOT NULL UNIQUE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    created INTEGER NOT NULL,
+    last_used INTEGER
+);
+CREATE TABLE teams (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    created INTEGER NOT NULL
+);
+CREATE TABLE team_members (
+    team_id INTEGER NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK (role IN ('owner', 'member')),
+    PRIMARY KEY (team_id, user_id)
+);
+CREATE TABLE invites (
+    id INTEGER PRIMARY KEY,
+    hash TEXT NOT NULL UNIQUE,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    note TEXT NOT NULL,
+    created INTEGER NOT NULL,
+    expires INTEGER NOT NULL,
+    used_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    used_at INTEGER
+);
+CREATE TABLE email_tokens (
+    hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    purpose TEXT NOT NULL CHECK (purpose IN ('verify', 'reset')),
+    address TEXT NOT NULL,
+    expires INTEGER NOT NULL,
+    used INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE uploads (
+    id INTEGER PRIMARY KEY,
+    uploader TEXT NOT NULL,
+    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    community TEXT NOT NULL,
+    full_name TEXT NOT NULL,
+    at INTEGER NOT NULL
+);
+";
+
+pub fn now() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
+pub fn is_unique_violation(e: &rusqlite::Error) -> bool {
+    matches!(e, rusqlite::Error::SqliteFailure(err, _) if err.code == ErrorCode::ConstraintViolation)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UserState {
+    Pending,
+    Active,
+    Disabled,
+}
+
+impl UserState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            UserState::Pending => "pending",
+            UserState::Active => "active",
+            UserState::Disabled => "disabled",
+        }
+    }
+
+    fn parse(s: &str) -> UserState {
+        match s {
+            "active" => UserState::Active,
+            "disabled" => UserState::Disabled,
+            _ => UserState::Pending,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    Owner,
+    Member,
+}
+
+impl Role {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Role::Owner => "owner",
+            Role::Member => "member",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Role> {
+        match s {
+            "owner" => Some(Role::Owner),
+            "member" => Some(Role::Member),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmailPurpose {
+    Verify,
+    Reset,
+}
+
+impl EmailPurpose {
+    fn as_str(self) -> &'static str {
+        match self {
+            EmailPurpose::Verify => "verify",
+            EmailPurpose::Reset => "reset",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct User {
+    pub id: i64,
+    pub username: String,
+    pub state: UserState,
+    pub created: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct Identity {
+    pub key: String,
+    pub user_id: i64,
+    pub display: String,
+    pub password_hash: Option<String>,
+    pub verified: Option<i64>,
+}
+
+impl Identity {
+    pub fn email(&self) -> Option<&str> {
+        self.key.strip_prefix("email:")
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Team {
+    pub id: i64,
+    pub name: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct Member {
+    pub user_id: i64,
+    pub username: String,
+    pub role: Role,
+}
+
+#[derive(Debug, Clone)]
+pub struct ApiToken {
+    pub id: i64,
+    pub name: String,
+    pub created: i64,
+    pub last_used: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Invite {
+    pub id: i64,
+    pub note: String,
+    pub created_by: Option<String>,
+    pub expires: i64,
+    pub used_by: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct UploadRecord {
+    pub uploader: String,
+    pub community: String,
+    pub full_name: String,
+    pub at: i64,
+}
+
+#[derive(Debug)]
+pub enum CreateError {
+    /// The identity was linked to an account in the meantime.
+    IdentityTaken,
+    /// The invite was used up or expired in the meantime.
+    InviteGone,
+    Db(rusqlite::Error),
+}
+
+impl From<rusqlite::Error> for CreateError {
+    fn from(e: rusqlite::Error) -> Self {
+        CreateError::Db(e)
+    }
+}
+
+pub struct NewAccount<'a> {
+    /// Tried as is, then with 2, 3, ... appended until it is free.
+    pub username: &'a str,
+    pub state: UserState,
+    pub key: &'a str,
+    pub display: &'a str,
+    pub password_hash: Option<&'a str>,
+    pub invite_hash: Option<&'a str>,
+}
+
+pub struct Db {
+    conn: Mutex<Connection>,
+}
+
+fn user_row(row: &Row) -> rusqlite::Result<User> {
+    Ok(User {
+        id: row.get(0)?,
+        username: row.get(1)?,
+        state: UserState::parse(&row.get::<_, String>(2)?),
+        created: row.get(3)?,
+    })
+}
+
+fn identity_row(row: &Row) -> rusqlite::Result<Identity> {
+    Ok(Identity {
+        key: row.get(0)?,
+        user_id: row.get(1)?,
+        display: row.get(2)?,
+        password_hash: row.get(3)?,
+        verified: row.get(4)?,
+    })
+}
+
+const USER_COLUMNS: &str = "users.id, users.username, users.state, users.created";
+const IDENTITY_COLUMNS: &str = "key, user_id, display, password_hash, verified";
+
+impl Db {
+    pub fn open(path: &Path) -> Result<Db, String> {
+        let fail = |e: rusqlite::Error| format!("{}: {e}", path.display());
+        let conn = Connection::open(path).map_err(fail)?;
+        conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;")
+            .map_err(fail)?;
+        let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(fail)?;
+        if version == 0 {
+            conn.execute_batch(&format!("BEGIN; {SCHEMA} PRAGMA user_version = 1; COMMIT;")).map_err(fail)?;
+        } else if version > 1 {
+            return Err(format!("{} was written by a newer modhost (schema {version})", path.display()));
+        }
+        Ok(Db { conn: Mutex::new(conn) })
+    }
+
+    fn conn(&self) -> MutexGuard<'_, Connection> {
+        self.conn.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn purge_expired(&self) -> DbResult<()> {
+        let now = now();
+        let conn = self.conn();
+        conn.execute("DELETE FROM sessions WHERE expires <= ?1", [now])?;
+        conn.execute("DELETE FROM email_tokens WHERE expires <= ?1 OR used = 1", [now])?;
+        Ok(())
+    }
+
+    /// Creates a user with one identity, and uses up the invite, all at once.
+    pub fn create_account(&self, a: &NewAccount) -> Result<User, CreateError> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let now = now();
+        if tx.query_row("SELECT 1 FROM identities WHERE key = ?1", [a.key], |_| Ok(())).optional()?.is_some() {
+            return Err(CreateError::IdentityTaken);
+        }
+        let mut username = a.username.to_string();
+        for n in 2.. {
+            let taken =
+                tx.query_row("SELECT 1 FROM users WHERE username = ?1", [&username], |_| Ok(())).optional()?.is_some();
+            if !taken {
+                break;
+            }
+            let suffix = n.to_string();
+            let base: String = a.username.chars().take(32 - suffix.len()).collect();
+            username = format!("{base}{suffix}");
+        }
+        tx.execute(
+            "INSERT INTO users (username, state, created) VALUES (?1, ?2, ?3)",
+            params![username, a.state.as_str(), now],
+        )?;
+        let id = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO identities (key, user_id, display, password_hash, verified, created) VALUES (?1, ?2, ?3, ?4, NULL, ?5)",
+            params![a.key, id, a.display, a.password_hash, now],
+        )?;
+        if let Some(hash) = a.invite_hash {
+            let used = tx.execute(
+                "UPDATE invites SET used_by = ?1, used_at = ?2 WHERE hash = ?3 AND used_by IS NULL AND expires > ?2",
+                params![id, now, hash],
+            )?;
+            if used == 0 {
+                return Err(CreateError::InviteGone);
+            }
+        }
+        tx.commit()?;
+        Ok(User { id, username, state: a.state, created: now })
+    }
+
+    pub fn user(&self, id: i64) -> DbResult<Option<User>> {
+        self.conn().query_row(&format!("SELECT {USER_COLUMNS} FROM users WHERE id = ?1"), [id], user_row).optional()
+    }
+
+    pub fn user_by_name(&self, username: &str) -> DbResult<Option<User>> {
+        self.conn()
+            .query_row(&format!("SELECT {USER_COLUMNS} FROM users WHERE username = ?1"), [username], user_row)
+            .optional()
+    }
+
+    /// Every account, the ones waiting for approval first.
+    pub fn users(&self) -> DbResult<Vec<User>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {USER_COLUMNS} FROM users ORDER BY state = 'pending' DESC, username COLLATE NOCASE"
+        ))?;
+        stmt.query_map([], user_row)?.collect()
+    }
+
+    pub fn set_state(&self, id: i64, state: UserState) -> DbResult<()> {
+        self.conn().execute("UPDATE users SET state = ?1 WHERE id = ?2", params![state.as_str(), id])?;
+        Ok(())
+    }
+
+    /// Fails with a unique violation when the name is taken.
+    pub fn rename(&self, id: i64, username: &str) -> DbResult<()> {
+        self.conn().execute("UPDATE users SET username = ?1 WHERE id = ?2", params![username, id])?;
+        Ok(())
+    }
+
+    pub fn identity(&self, key: &str) -> DbResult<Option<Identity>> {
+        self.conn()
+            .query_row(&format!("SELECT {IDENTITY_COLUMNS} FROM identities WHERE key = ?1"), [key], identity_row)
+            .optional()
+    }
+
+    pub fn identities(&self, user_id: i64) -> DbResult<Vec<Identity>> {
+        let conn = self.conn();
+        let mut stmt =
+            conn.prepare(&format!("SELECT {IDENTITY_COLUMNS} FROM identities WHERE user_id = ?1 ORDER BY created"))?;
+        stmt.query_map([user_id], identity_row)?.collect()
+    }
+
+    /// Fails with a unique violation when the identity belongs to someone.
+    pub fn add_identity(&self, user_id: i64, key: &str, display: &str) -> DbResult<()> {
+        self.conn().execute(
+            "INSERT INTO identities (key, user_id, display, created) VALUES (?1, ?2, ?3, ?4)",
+            params![key, user_id, display, now()],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_display(&self, key: &str, display: &str) -> DbResult<()> {
+        self.conn().execute("UPDATE identities SET display = ?1 WHERE key = ?2", params![display, key])?;
+        Ok(())
+    }
+
+    /// Removes an identity unless it is the account's last one.
+    pub fn unlink_identity(&self, user_id: i64, key: &str) -> DbResult<bool> {
+        let conn = self.conn();
+        let count: i64 =
+            conn.query_row("SELECT COUNT(*) FROM identities WHERE user_id = ?1", [user_id], |r| r.get(0))?;
+        if count < 2 {
+            return Ok(false);
+        }
+        Ok(conn.execute("DELETE FROM identities WHERE user_id = ?1 AND key = ?2", params![user_id, key])? > 0)
+    }
+
+    pub fn set_password(&self, key: &str, hash: &str) -> DbResult<()> {
+        self.conn().execute("UPDATE identities SET password_hash = ?1 WHERE key = ?2", params![hash, key])?;
+        Ok(())
+    }
+
+    /// Marks `email:<address>` of the user verified. When the user's email identity has another address
+    /// (a change of address), its key moves to the new one; that fails when another account has it.
+    pub fn verify_email(&self, user_id: i64, address: &str) -> DbResult<bool> {
+        let conn = self.conn();
+        let key = format!("email:{address}");
+        let current: Option<String> = conn
+            .query_row("SELECT key FROM identities WHERE user_id = ?1 AND key LIKE 'email:%'", [user_id], |r| r.get(0))
+            .optional()?;
+        let Some(current) = current else { return Ok(false) };
+        conn.execute(
+            "UPDATE identities SET key = ?1, display = ?2, verified = ?3 WHERE key = ?4",
+            params![key, address, now(), current],
+        )?;
+        Ok(true)
+    }
+
+    pub fn create_session(&self, hash: &str, user_id: i64, csrf: &str, expires: i64) -> DbResult<()> {
+        self.conn().execute(
+            "INSERT INTO sessions (hash, user_id, csrf, created, expires) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![hash, user_id, csrf, now(), expires],
+        )?;
+        Ok(())
+    }
+
+    /// The signed-in user and the session's CSRF token.
+    pub fn session(&self, hash: &str) -> DbResult<Option<(User, String)>> {
+        self.conn()
+            .query_row(
+                &format!(
+                    "SELECT {USER_COLUMNS}, sessions.csrf FROM sessions JOIN users ON users.id = sessions.user_id \
+                     WHERE sessions.hash = ?1 AND sessions.expires > ?2"
+                ),
+                params![hash, now()],
+                |r| Ok((user_row(r)?, r.get(4)?)),
+            )
+            .optional()
+    }
+
+    pub fn delete_session(&self, hash: &str) -> DbResult<()> {
+        self.conn().execute("DELETE FROM sessions WHERE hash = ?1", [hash])?;
+        Ok(())
+    }
+
+    /// Signs the user out everywhere, except the session `keep` when given.
+    pub fn delete_sessions(&self, user_id: i64, keep: Option<&str>) -> DbResult<()> {
+        self.conn().execute("DELETE FROM sessions WHERE user_id = ?1 AND hash IS NOT ?2", params![user_id, keep])?;
+        Ok(())
+    }
+
+    pub fn create_token(&self, user_id: i64, hash: &str, name: &str) -> DbResult<()> {
+        self.conn().execute(
+            "INSERT INTO api_tokens (hash, user_id, name, created) VALUES (?1, ?2, ?3, ?4)",
+            params![hash, user_id, name, now()],
+        )?;
+        Ok(())
+    }
+
+    pub fn tokens(&self, user_id: i64) -> DbResult<Vec<ApiToken>> {
+        let conn = self.conn();
+        let mut stmt =
+            conn.prepare("SELECT id, name, created, last_used FROM api_tokens WHERE user_id = ?1 ORDER BY created")?;
+        stmt.query_map([user_id], |r| {
+            Ok(ApiToken { id: r.get(0)?, name: r.get(1)?, created: r.get(2)?, last_used: r.get(3)? })
+        })?
+        .collect()
+    }
+
+    /// The token's owner, recording the use.
+    pub fn token_user(&self, hash: &str) -> DbResult<Option<User>> {
+        let conn = self.conn();
+        let user = conn
+            .query_row(
+                &format!(
+                    "SELECT {USER_COLUMNS} FROM api_tokens JOIN users ON users.id = api_tokens.user_id \
+                     WHERE api_tokens.hash = ?1"
+                ),
+                [hash],
+                user_row,
+            )
+            .optional()?;
+        if user.is_some() {
+            conn.execute("UPDATE api_tokens SET last_used = ?1 WHERE hash = ?2", params![now(), hash])?;
+        }
+        Ok(user)
+    }
+
+    pub fn delete_token(&self, user_id: i64, id: i64) -> DbResult<bool> {
+        Ok(self.conn().execute("DELETE FROM api_tokens WHERE id = ?1 AND user_id = ?2", params![id, user_id])? > 0)
+    }
+
+    pub fn delete_tokens(&self, user_id: i64) -> DbResult<()> {
+        self.conn().execute("DELETE FROM api_tokens WHERE user_id = ?1", [user_id])?;
+        Ok(())
+    }
+
+    /// Creates the team with `owner` as its owner. Fails with a unique violation when the name is taken.
+    pub fn create_team(&self, name: &str, owner: i64) -> DbResult<Team> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        tx.execute("INSERT INTO teams (name, created) VALUES (?1, ?2)", params![name, now()])?;
+        let id = tx.last_insert_rowid();
+        tx.execute("INSERT INTO team_members (team_id, user_id, role) VALUES (?1, ?2, 'owner')", params![id, owner])?;
+        tx.commit()?;
+        Ok(Team { id, name: name.to_string() })
+    }
+
+    pub fn team_by_name(&self, name: &str) -> DbResult<Option<Team>> {
+        self.conn()
+            .query_row("SELECT id, name FROM teams WHERE name = ?1", [name], |r| {
+                Ok(Team { id: r.get(0)?, name: r.get(1)? })
+            })
+            .optional()
+    }
+
+    pub fn team(&self, id: i64) -> DbResult<Option<Team>> {
+        self.conn()
+            .query_row("SELECT id, name FROM teams WHERE id = ?1", [id], |r| {
+                Ok(Team { id: r.get(0)?, name: r.get(1)? })
+            })
+            .optional()
+    }
+
+    /// Every team with its member count.
+    pub fn teams(&self) -> DbResult<Vec<(Team, i64)>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT teams.id, teams.name, COUNT(team_members.user_id) FROM teams \
+             LEFT JOIN team_members ON team_members.team_id = teams.id GROUP BY teams.id ORDER BY teams.name COLLATE NOCASE",
+        )?;
+        stmt.query_map([], |r| Ok((Team { id: r.get(0)?, name: r.get(1)? }, r.get(2)?)))?.collect()
+    }
+
+    pub fn teams_of(&self, user_id: i64) -> DbResult<Vec<(Team, Role)>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT teams.id, teams.name, team_members.role FROM team_members JOIN teams ON teams.id = team_members.team_id \
+             WHERE team_members.user_id = ?1 ORDER BY teams.name COLLATE NOCASE",
+        )?;
+        stmt.query_map([user_id], |r| {
+            let role = Role::parse(&r.get::<_, String>(2)?).unwrap_or(Role::Member);
+            Ok((Team { id: r.get(0)?, name: r.get(1)? }, role))
+        })?
+        .collect()
+    }
+
+    pub fn members(&self, team_id: i64) -> DbResult<Vec<Member>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT users.id, users.username, team_members.role FROM team_members JOIN users ON users.id = team_members.user_id \
+             WHERE team_members.team_id = ?1 ORDER BY team_members.role = 'owner' DESC, users.username COLLATE NOCASE",
+        )?;
+        stmt.query_map([team_id], |r| {
+            let role = Role::parse(&r.get::<_, String>(2)?).unwrap_or(Role::Member);
+            Ok(Member { user_id: r.get(0)?, username: r.get(1)?, role })
+        })?
+        .collect()
+    }
+
+    /// Adds the user, or changes their role when they are a member already.
+    pub fn set_member(&self, team_id: i64, user_id: i64, role: Role) -> DbResult<()> {
+        self.conn().execute(
+            "INSERT INTO team_members (team_id, user_id, role) VALUES (?1, ?2, ?3) \
+             ON CONFLICT (team_id, user_id) DO UPDATE SET role = excluded.role",
+            params![team_id, user_id, role.as_str()],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_member(&self, team_id: i64, user_id: i64) -> DbResult<()> {
+        self.conn()
+            .execute("DELETE FROM team_members WHERE team_id = ?1 AND user_id = ?2", params![team_id, user_id])?;
+        Ok(())
+    }
+
+    pub fn delete_team(&self, team_id: i64) -> DbResult<()> {
+        self.conn().execute("DELETE FROM teams WHERE id = ?1", [team_id])?;
+        Ok(())
+    }
+
+    pub fn create_invite(&self, hash: &str, created_by: i64, note: &str, expires: i64) -> DbResult<()> {
+        self.conn().execute(
+            "INSERT INTO invites (hash, created_by, note, created, expires) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![hash, created_by, note, now(), expires],
+        )?;
+        Ok(())
+    }
+
+    /// Whether the invite can still be used.
+    pub fn invite_open(&self, hash: &str) -> DbResult<bool> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT 1 FROM invites WHERE hash = ?1 AND used_by IS NULL AND expires > ?2",
+                params![hash, now()],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+    }
+
+    /// Recent invites, open ones first.
+    pub fn invites(&self) -> DbResult<Vec<Invite>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT invites.id, invites.note, creator.username, invites.expires, used.username FROM invites \
+             LEFT JOIN users AS creator ON creator.id = invites.created_by \
+             LEFT JOIN users AS used ON used.id = invites.used_by \
+             ORDER BY invites.used_at IS NOT NULL, invites.created DESC LIMIT 100",
+        )?;
+        stmt.query_map([], |r| {
+            Ok(Invite { id: r.get(0)?, note: r.get(1)?, created_by: r.get(2)?, expires: r.get(3)?, used_by: r.get(4)? })
+        })?
+        .collect()
+    }
+
+    pub fn delete_invite(&self, id: i64) -> DbResult<()> {
+        self.conn().execute("DELETE FROM invites WHERE id = ?1 AND used_by IS NULL", [id])?;
+        Ok(())
+    }
+
+    pub fn create_email_token(
+        &self,
+        hash: &str,
+        user_id: i64,
+        purpose: EmailPurpose,
+        address: &str,
+        expires: i64,
+    ) -> DbResult<()> {
+        self.conn().execute(
+            "INSERT INTO email_tokens (hash, user_id, purpose, address, expires) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![hash, user_id, purpose.as_str(), address, expires],
+        )?;
+        Ok(())
+    }
+
+    /// The link's user and address while it is unused and unexpired.
+    pub fn email_token(&self, hash: &str, purpose: EmailPurpose) -> DbResult<Option<(i64, String)>> {
+        self.conn()
+            .query_row(
+                "SELECT user_id, address FROM email_tokens WHERE hash = ?1 AND purpose = ?2 AND used = 0 AND expires > ?3",
+                params![hash, purpose.as_str(), now()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+    }
+
+    /// Uses the link up; `None` when it was used or expired.
+    pub fn take_email_token(&self, hash: &str, purpose: EmailPurpose) -> DbResult<Option<(i64, String)>> {
+        let found = self.email_token(hash, purpose)?;
+        if found.is_some()
+            && self.conn().execute("UPDATE email_tokens SET used = 1 WHERE hash = ?1 AND used = 0", [hash])? == 0
+        {
+            return Ok(None);
+        }
+        Ok(found)
+    }
+
+    pub fn log_upload(&self, uploader: &str, user_id: Option<i64>, community: &str, full_name: &str) -> DbResult<()> {
+        self.conn().execute(
+            "INSERT INTO uploads (uploader, user_id, community, full_name, at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![uploader, user_id, community, full_name, now()],
+        )?;
+        Ok(())
+    }
+
+    pub fn recent_uploads(&self, limit: i64) -> DbResult<Vec<UploadRecord>> {
+        let conn = self.conn();
+        let mut stmt =
+            conn.prepare("SELECT uploader, community, full_name, at FROM uploads ORDER BY id DESC LIMIT ?1")?;
+        stmt.query_map([limit], |r| {
+            Ok(UploadRecord { uploader: r.get(0)?, community: r.get(1)?, full_name: r.get(2)?, at: r.get(3)? })
+        })?
+        .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn db() -> (tempfile::TempDir, Db) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(&dir.path().join("modhost.db")).unwrap();
+        (dir, db)
+    }
+
+    fn account<'a>(username: &'a str, key: &'a str) -> NewAccount<'a> {
+        NewAccount {
+            username,
+            state: UserState::Pending,
+            key,
+            display: username,
+            password_hash: None,
+            invite_hash: None,
+        }
+    }
+
+    #[test]
+    fn opens_twice_and_keeps_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("modhost.db");
+        let id = Db::open(&path).unwrap().create_account(&account("alice", "steam:1")).unwrap().id;
+        let again = Db::open(&path).unwrap();
+        assert_eq!(again.user(id).unwrap().unwrap().username, "alice");
+    }
+
+    #[test]
+    fn usernames_and_identities_are_unique() {
+        let (_dir, db) = db();
+        db.create_account(&account("alice", "steam:1")).unwrap();
+        let second = db.create_account(&account("Alice", "steam:2")).unwrap();
+        assert_eq!(second.username, "Alice2", "names are unique without regard to case");
+        assert!(matches!(db.create_account(&account("bob", "steam:1")), Err(CreateError::IdentityTaken)));
+        assert!(db.rename(second.id, "ALICE").is_err_and(|e| is_unique_violation(&e)));
+        assert!(db.add_identity(second.id, "steam:1", "x").is_err_and(|e| is_unique_violation(&e)));
+        assert!(!db.unlink_identity(second.id, "steam:2").unwrap(), "the last identity stays");
+    }
+
+    #[test]
+    fn invites_are_used_once() {
+        let (_dir, db) = db();
+        let admin = db.create_account(&account("admin", "steam:9")).unwrap();
+        db.create_invite("h1", admin.id, "for bob", now() + 60).unwrap();
+        db.create_invite("old", admin.id, "expired", now() - 1).unwrap();
+        assert!(db.invite_open("h1").unwrap() && !db.invite_open("old").unwrap());
+        let bob = NewAccount { invite_hash: Some("h1"), ..account("bob", "steam:2") };
+        db.create_account(&bob).unwrap();
+        let carol = NewAccount { invite_hash: Some("h1"), ..account("carol", "steam:3") };
+        assert!(matches!(db.create_account(&carol), Err(CreateError::InviteGone)));
+        assert!(db.identity("steam:3").unwrap().is_none(), "a failed invite creates nothing");
+        let late = NewAccount { invite_hash: Some("old"), ..account("dave", "steam:4") };
+        assert!(matches!(db.create_account(&late), Err(CreateError::InviteGone)));
+    }
+
+    #[test]
+    fn teams_tokens_and_links() {
+        let (_dir, db) = db();
+        let alice = db.create_account(&account("alice", "steam:1")).unwrap();
+        let team = db.create_team("Team", alice.id).unwrap();
+        assert!(db.create_team("team", alice.id).is_err_and(|e| is_unique_violation(&e)));
+        assert_eq!(db.teams_of(alice.id).unwrap()[0].1, Role::Owner);
+
+        db.create_token(alice.id, "tokhash", "ci").unwrap();
+        assert_eq!(db.token_user("tokhash").unwrap().unwrap().id, alice.id);
+        assert!(db.tokens(alice.id).unwrap()[0].last_used.is_some());
+        assert!(db.token_user("other").unwrap().is_none());
+
+        db.create_email_token("link", alice.id, EmailPurpose::Reset, "a@x.test", now() + 60).unwrap();
+        assert!(db.email_token("link", EmailPurpose::Verify).unwrap().is_none(), "purposes do not mix");
+        assert!(db.take_email_token("link", EmailPurpose::Reset).unwrap().is_some());
+        assert!(db.take_email_token("link", EmailPurpose::Reset).unwrap().is_none());
+
+        db.delete_team(team.id).unwrap();
+        assert!(db.teams_of(alice.id).unwrap().is_empty());
+    }
+}

@@ -10,24 +10,77 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::body::Body;
+use axum::extract::multipart::Field;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use bytes::Bytes;
 use http_body_util::BodyExt;
 use serde::{Deserialize, Serialize};
 use tempfile::{NamedTempFile, TempPath};
 use tokio::io::AsyncWriteExt;
-use tracing::info;
+use tracing::{error, info};
 use zip::ZipArchive;
 
-use crate::config::{Config, Publisher};
+use crate::auth::{self, hash_secret};
+use crate::config::Publisher;
+use crate::db::UserState;
 use crate::metadata::{self, Metadata};
 use crate::package::{Contents, has_root_manifest, read_contents, resolve_owner};
-use crate::server::{AppState, write_atomic};
+use crate::server::AppState;
 use crate::v2::{ApiError, FileError, version_out};
 
 const METADATA_CAP: u64 = 1 << 20;
+/// User API tokens start with this, so they are told apart from `[[publishers]]` tokens at a glance.
+pub const TOKEN_PREFIX: &str = "mh_";
+
+/// Who is publishing: a token from the config, or a signed-up user publishing for their teams.
+#[derive(Debug, Clone)]
+pub enum Uploader {
+    Publisher(Publisher),
+    User { id: i64, username: String, teams: Vec<String> },
+}
+
+impl Uploader {
+    pub fn label(&self) -> String {
+        match self {
+            Uploader::Publisher(p) => format!("publisher {}", p.name),
+            Uploader::User { username, .. } => username.clone(),
+        }
+    }
+
+    fn user_id(&self) -> Option<i64> {
+        match self {
+            Uploader::Publisher(_) => None,
+            Uploader::User { id, .. } => Some(*id),
+        }
+    }
+
+    fn may_publish(&self, owner: &str) -> bool {
+        match self {
+            Uploader::Publisher(p) => p.may_publish(owner),
+            Uploader::User { teams, .. } => teams.iter().any(|t| t == owner),
+        }
+    }
+
+    fn sole_owner(&self) -> Option<&str> {
+        match self {
+            Uploader::Publisher(p) => p.sole_owner(),
+            Uploader::User { teams, .. } => match teams.as_slice() {
+                [only] => Some(only),
+                _ => None,
+            },
+        }
+    }
+
+    fn refusal(&self, owner: &str) -> String {
+        match self {
+            Uploader::Publisher(_) => format!("this token may not publish for {owner}"),
+            Uploader::User { .. } => format!("you are not a member of the team {owner}"),
+        }
+    }
+}
 
 #[derive(Deserialize)]
 pub struct PublishQuery {
@@ -41,29 +94,13 @@ pub async fn publish(
     headers: HeaderMap,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let publisher = authenticate(&state.config, &headers)?.clone();
+    let uploader = authenticate(&state, &headers)?;
     let Query(query) = query.map_err(|e| ApiError::bad_request(e.body_text()))?;
-    if state.index().community(&c).is_none() {
-        return Err(ApiError::not_found(format!("there is no community {c:?}")));
-    }
-    let dir = state.config.packages_dir.join(&c);
-    let limit = state.config.max_upload_mb << 20;
+    let dir = community_dir(&state, &c).await?;
+    let upload = receive(body, &dir, state.config.max_upload_mb << 20).await?;
+    let fallback_owner = query.owner.or_else(|| uploader.sole_owner().map(str::to_string));
+    let outcome = publish_upload(&state, &c, &uploader, fallback_owner, upload).await?;
 
-    let _one_at_a_time = state.publish_lock.lock().await;
-    tokio::fs::create_dir_all(&dir).await.map_err(ApiError::internal)?;
-    let upload = receive(body, &dir, limit).await?;
-    let existing: HashSet<String> = state
-        .index()
-        .community(&c)
-        .map(|community| {
-            community.packages.iter().flat_map(|p| p.versions.iter().map(|v| v.full_name.clone())).collect()
-        })
-        .unwrap_or_default();
-    let fallback_owner = query.owner.or_else(|| publisher.sole_owner().map(str::to_string));
-    let job = Job { dir, limit, fallback_owner, publisher: publisher.clone(), existing };
-    let outcome = tokio::task::spawn_blocking(move || job.run(upload)).await.map_err(ApiError::internal)??;
-
-    state.rescan().await;
     let index = state.index();
     let community = index.community(&c).ok_or_else(|| ApiError::internal("community vanished after publishing"))?;
     let published: Vec<_> = outcome
@@ -74,8 +111,6 @@ pub async fn publish(
             Some(version_out(&state.urls, &c, p, p.version(version)?))
         })
         .collect();
-    let names: Vec<&str> = published.iter().map(|v| v.full_name()).collect();
-    info!(publisher = %publisher.name, community = %c, "published {names:?}, metadata for {:?}", outcome.metadata_updated);
 
     #[derive(Serialize)]
     struct Out<'a> {
@@ -85,38 +120,124 @@ pub async fn publish(
     Ok((StatusCode::CREATED, Json(Out { published, metadata_updated: outcome.metadata_updated })).into_response())
 }
 
-fn authenticate<'a>(config: &'a Config, headers: &HeaderMap) -> Result<&'a Publisher, ApiError> {
-    headers
+fn authenticate(state: &AppState, headers: &HeaderMap) -> Result<Uploader, ApiError> {
+    let unauthorized =
+        || ApiError::new(StatusCode::UNAUTHORIZED, "a valid `Authorization: Bearer <token>` header is required");
+    let token = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
-        .and_then(|token| config.publisher(token.trim()))
-        .ok_or_else(|| {
-            ApiError::new(StatusCode::UNAUTHORIZED, "a valid `Authorization: Bearer <token>` header is required")
-        })
+        .map(str::trim)
+        .ok_or_else(unauthorized)?;
+    if let Some(publisher) = state.config.publisher(token) {
+        return Ok(Uploader::Publisher(publisher.clone()));
+    }
+    if !state.config.sign_in_enabled() || !token.starts_with(TOKEN_PREFIX) {
+        return Err(unauthorized());
+    }
+    let user = state.db.token_user(&hash_secret(token)).map_err(ApiError::internal)?.ok_or_else(unauthorized)?;
+    match auth::effective_state(state, &user) {
+        UserState::Active => {}
+        UserState::Pending => {
+            return Err(ApiError::new(StatusCode::FORBIDDEN, "this account is waiting for an admin's approval"));
+        }
+        UserState::Disabled => return Err(ApiError::new(StatusCode::FORBIDDEN, "this account is disabled")),
+    }
+    let teams = state.db.teams_of(user.id).map_err(ApiError::internal)?;
+    Ok(Uploader::User { id: user.id, username: user.username, teams: teams.into_iter().map(|(t, _)| t.name).collect() })
 }
 
-/// Streams the body into a temporary file next to its destination, so publishing ends with a rename.
-async fn receive(mut body: Body, dir: &Path, limit: u64) -> Result<NamedTempFile, ApiError> {
+/// The community's folder, created when the community is configured but has no folder yet.
+pub async fn community_dir(state: &AppState, c: &str) -> Result<PathBuf, ApiError> {
+    if state.index().community(c).is_none() {
+        return Err(ApiError::not_found(format!("there is no community {c:?}")));
+    }
+    let dir = state.config.packages_dir.join(c);
+    tokio::fs::create_dir_all(&dir).await.map_err(ApiError::internal)?;
+    Ok(dir)
+}
+
+pub struct Outcome {
+    /// (owner, name, version) of each published version.
+    pub published: Vec<(String, String, String)>,
+    pub metadata_updated: Vec<String>,
+}
+
+/// Validates and publishes a received upload, then lists it. Used by the API and the upload page.
+pub async fn publish_upload(
+    state: &Arc<AppState>,
+    c: &str,
+    uploader: &Uploader,
+    fallback_owner: Option<String>,
+    upload: NamedTempFile,
+) -> Result<Outcome, ApiError> {
+    let dir = state.config.packages_dir.join(c);
+    let limit = state.config.max_upload_mb << 20;
+    // One at a time, so two uploads of one version cannot both pass the exists check.
+    let _one_at_a_time = state.publish_lock.lock().await;
+    let existing: HashSet<String> = state
+        .index()
+        .community(c)
+        .map(|community| {
+            community.packages.iter().flat_map(|p| p.versions.iter().map(|v| v.full_name.clone())).collect()
+        })
+        .unwrap_or_default();
+    let job = Job { dir, limit, fallback_owner, uploader: uploader.clone(), existing };
+    let outcome = tokio::task::spawn_blocking(move || job.run(upload)).await.map_err(ApiError::internal)??;
+    state.rescan().await;
+
+    let names: Vec<String> = outcome.published.iter().map(|(o, n, v)| format!("{o}-{n}-{v}")).collect();
+    for name in &names {
+        if let Err(e) = state.db.log_upload(&uploader.label(), uploader.user_id(), c, name) {
+            error!("recording the upload of {name} failed: {e}");
+        }
+    }
+    info!(uploader = %uploader.label(), community = %c, "published {names:?}, metadata for {:?}", outcome.metadata_updated);
+    Ok(outcome)
+}
+
+/// Where an upload's bytes come from: a raw request body, or the file field of a form.
+pub trait Chunks {
+    async fn next_chunk(&mut self) -> Result<Option<Bytes>, String>;
+}
+
+impl Chunks for Body {
+    async fn next_chunk(&mut self) -> Result<Option<Bytes>, String> {
+        while let Some(frame) = self.frame().await {
+            if let Ok(data) = frame.map_err(|e| e.to_string())?.into_data() {
+                return Ok(Some(data));
+            }
+        }
+        Ok(None)
+    }
+}
+
+impl Chunks for Field<'_> {
+    async fn next_chunk(&mut self) -> Result<Option<Bytes>, String> {
+        self.chunk().await.map_err(|e| e.to_string())
+    }
+}
+
+/// Streams the upload into a temporary file next to its destination, so publishing ends with a rename.
+pub async fn receive(mut source: impl Chunks, dir: &Path, limit: u64) -> Result<NamedTempFile, ApiError> {
     let temp = temp_in(dir).map_err(ApiError::internal)?;
     let mut file = tokio::fs::File::from_std(temp.as_file().try_clone().map_err(ApiError::internal)?);
     let mut total = 0u64;
-    while let Some(frame) = body.frame().await {
-        let frame = frame.map_err(|e| ApiError::bad_request(format!("reading the upload failed: {e}")))?;
-        if let Ok(data) = frame.into_data() {
-            total += data.len() as u64;
-            if total > limit {
-                return Err(ApiError::new(
-                    StatusCode::PAYLOAD_TOO_LARGE,
-                    format!("uploads are limited to {} MiB", limit >> 20),
-                ));
-            }
-            file.write_all(&data).await.map_err(ApiError::internal)?;
+    while let Some(data) =
+        source.next_chunk().await.map_err(|e| ApiError::bad_request(format!("reading the upload failed: {e}")))?
+    {
+        total += data.len() as u64;
+        if total > limit {
+            return Err(ApiError::new(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                format!("uploads are limited to {} MiB", limit >> 20),
+            ));
         }
+        file.write_all(&data).await.map_err(ApiError::internal)?;
     }
     file.flush().await.map_err(ApiError::internal)?;
     if total == 0 {
-        return Err(ApiError::bad_request("the request body is empty; send the zip as the body"));
+        return Err(ApiError::bad_request("the upload is empty; send the zip as the body"));
     }
     Ok(temp)
 }
@@ -134,16 +255,11 @@ struct Staged {
     contents: Contents,
 }
 
-struct Outcome {
-    published: Vec<(String, String, String)>,
-    metadata_updated: Vec<String>,
-}
-
 struct Job {
     dir: PathBuf,
     limit: u64,
     fallback_owner: Option<String>,
-    publisher: Publisher,
+    uploader: Uploader,
     existing: HashSet<String>,
 }
 
@@ -169,8 +285,8 @@ impl Job {
             };
             let full_name = manifest.full_name(&owner);
             let dest = self.dir.join(format!("{full_name}.zip"));
-            if !self.publisher.may_publish(&owner) {
-                forbidden.push(FileError { file: s.label, error: format!("this token may not publish for {owner}") });
+            if !self.uploader.may_publish(&owner) {
+                forbidden.push(FileError { file: s.label, error: self.uploader.refusal(&owner) });
             } else if !batch.insert(full_name.clone()) {
                 invalid.push(FileError { file: s.label, error: format!("{full_name} is in the upload twice") });
             } else if self.existing.contains(&full_name) || dest.exists() {
@@ -181,10 +297,10 @@ impl Job {
         }
         for key in update.iter().flat_map(|m| m.keys()) {
             let owner = key.split('-').next().unwrap_or_default();
-            if !self.publisher.may_publish(owner) {
+            if !self.uploader.may_publish(owner) {
                 forbidden.push(FileError {
                     file: "packages metadata".into(),
-                    error: format!("this token may not change metadata for {key}"),
+                    error: format!("{}, so {key} cannot be changed", self.uploader.refusal(owner)),
                 });
             }
         }
@@ -193,7 +309,7 @@ impl Job {
         }
         if !forbidden.is_empty() {
             return Err(
-                ApiError::new(StatusCode::FORBIDDEN, "the token may not publish all of this").with_files(forbidden)
+                ApiError::new(StatusCode::FORBIDDEN, "not allowed to publish all of this").with_files(forbidden)
             );
         }
         if !conflicts.is_empty() {
@@ -230,11 +346,7 @@ impl Job {
         }
         let mut metadata_updated = Vec::new();
         if let Some((stored, keys)) = merged {
-            let text = format!(
-                "# Rewritten by modhost when a publish carries package metadata; comments here are not kept.\n{}",
-                metadata::to_yaml(&stored)
-            );
-            write_atomic(&metadata_path, text.as_bytes()).map_err(ApiError::internal)?;
+            metadata::save(&metadata_path, &stored).map_err(ApiError::internal)?;
             metadata_updated = keys;
         }
         Ok(Outcome { published, metadata_updated })
@@ -344,14 +456,6 @@ mod tests {
         s.send(req.body(Body::from(body)).unwrap()).await
     }
 
-    fn leftovers(s: &TestServer) -> Vec<String> {
-        std::fs::read_dir(s.packages().join("valheim"))
-            .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .filter(|n| n.starts_with('.'))
-            .collect()
-    }
-
     #[tokio::test]
     async fn needs_a_known_token() {
         let s = server().await;
@@ -364,7 +468,7 @@ mod tests {
         assert_eq!(other_owner.status, StatusCode::FORBIDDEN);
         let none = TestServer::new(|_| {}, &[("valheim/Team-Old-1.0.0.zip", package_zip("Old", "1.0.0", &[]))]).await;
         assert_eq!(post(&none, "", Some(TOKEN), package_zip("X", "1.0.0", &[])).await.status, StatusCode::UNAUTHORIZED);
-        assert!(leftovers(&s).is_empty());
+        assert!(s.leftovers("valheim").is_empty());
     }
 
     #[tokio::test]
@@ -378,7 +482,7 @@ mod tests {
         assert_eq!(body["published"][0]["load_priority"], 3);
         assert_eq!(body["metadata_updated"], json!([]));
         assert!(s.packages().join("valheim/Team-New-1.0.0.zip").exists());
-        assert!(leftovers(&s).is_empty());
+        assert!(s.leftovers("valheim").is_empty());
 
         let listing: Vec<Value> = s.get("/c/valheim/api/v1/package/").await.json_as();
         assert!(listing.iter().any(|p| p["full_name"] == "Team-New"));
@@ -430,7 +534,7 @@ mod tests {
         assert_eq!(res.status, StatusCode::CREATED, "{}", res.text());
         let one = s.get("/api/v2/communities/valheim/packages/Team/One").await.json();
         assert_eq!((one["is_pinned"].as_bool(), one["categories"][0]["name"].as_str()), (Some(false), Some("Tools")));
-        assert!(leftovers(&s).is_empty());
+        assert!(s.leftovers("valheim").is_empty());
     }
 
     #[tokio::test]
@@ -483,6 +587,6 @@ mod tests {
         .await;
         let res = post(&s, "", Some(TOKEN), vec![0u8; (1 << 20) + 1]).await;
         assert_eq!(res.status, StatusCode::PAYLOAD_TOO_LARGE);
-        assert!(leftovers(&s).is_empty());
+        assert!(s.leftovers("valheim").is_empty());
     }
 }

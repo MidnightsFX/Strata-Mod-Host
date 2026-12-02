@@ -11,14 +11,19 @@ path = "src/main.rs"
 
 [dependencies]
 ammonia = "4"
-axum = "0.8"
+argon2 = "0.6"
+axum = { version = "0.8", features = ["multipart"] }
 bytes = "1"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 flate2 = "1"
+getrandom = "0.4"
 http-body-util = "0.1"
 httpdate = "1"
+lettre = { version = "0.11", default-features = false, features = ["builder", "hostname", "pool", "smtp-transport", "tokio1-rustls", "aws-lc-rs", "webpki-roots"] }
 maud = "0.27"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+reqwest = { version = "0.13", features = ["json", "form", "query"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 serde_urlencoded = "0.7"
@@ -36,3 +41,10 @@ zip = { version = "9", default-features = false, features = ["deflate", "deflate
 
 [profile.release]
 strip = true
+
+# Unoptimized Argon2 takes seconds per password hash, which makes debug runs and tests crawl.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
