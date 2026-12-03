@@ -1,7 +1,6 @@
 target
 packages
 data
-modhost.toml
+modhost.yaml
 examples
 .git
-deploy

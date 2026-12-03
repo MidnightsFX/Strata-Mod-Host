@@ -2,8 +2,8 @@
 /packages
 /data
 # The real config can hold publish tokens.
-/modhost.toml
+/modhost.yaml
 /examples/compose/packages/*/*.zip
 /examples/compose/.env
-/deploy/.env
-/deploy/packages
+/examples/home-server/.env
+/examples/home-server/packages

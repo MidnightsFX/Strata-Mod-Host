@@ -32,6 +32,7 @@ pub fn routes() -> Router<Arc<AppState>> {
             get(list_packages).post(publish::publish).layer(DefaultBodyLimit::disable()),
         )
         .route("/api/v2/communities/{c}/packages/lookup", post(lookup))
+        .route("/api/v2/current-user", get(publish::current_user))
         .route("/api/v2/communities/{c}/packages/{owner}/{name}", get(package))
         .route(version, get(version_detail))
         .route(&format!("{version}/readme"), get(readme))

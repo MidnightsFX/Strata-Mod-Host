@@ -15,7 +15,7 @@ RUN useradd --system --uid 10001 modhost \
     && chown modhost /packages /data
 COPY --from=build /src/target/release/modhost /usr/local/bin/modhost
 USER modhost
-# modhost reads ./modhost.toml when it exists, so a config mounted at /config/modhost.toml is used.
+# modhost reads ./modhost.yaml when it exists, so a config mounted at /config/modhost.yaml is used.
 WORKDIR /config
 ENV MODHOST_BIND_ADDRESS=0.0.0.0 \
     MODHOST_PACKAGES_DIR=/packages \

@@ -1,0 +1,45 @@
+# Settings for the compose example. The image already sets the bind address and the /packages and
+# /data folders, and compose.yaml sets public_url, so they are left out here.
+# modhost.example.yaml at the repository root lists every setting.
+
+site_name: Mod Host
+
+# Sign-in and uploads by users: list yourself as an admin and turn on a sign-in method at the end.
+# signups: approval                   # or invite
+# admins: ["steam:76561198000000000"]
+
+# Every folder in packages/ is a community even without an entry. The entry adds a display name,
+# links, the category list, and an owner for zips not named Owner-Name-1.2.3.zip.
+communities:
+  - identifier: valheim               # the folder: packages/valheim
+    name: Valheim
+    wiki_url: https://valheim.fandom.com
+    # discord_url: https://discord.gg/your-invite
+    categories: [Mods, Modpacks, Libraries, Tools, Client-side, Server-side]
+    # default_owner: MyTeam
+
+  # Another community is another entry and another folder:
+  # - identifier: lethal-company      # packages/lethal-company
+  #   name: Lethal Company
+
+# A publish token for scripts, besides the tokens signed-in users create. Do not commit a real token.
+# publishers:
+#   - name: my-ci
+#     token: replace-with-a-long-random-string
+#     owners: [MyTeam]
+
+# Sign-in methods for people to upload. Uncomment auth, the methods you want, and admins above.
+# Secrets go in .env (copy .env.example), not here.
+# auth:
+#   steam:
+#   discord:
+#     client_id: ""                   # redirect: http://localhost:8080/auth/discord/callback
+#   github:
+#     client_id: ""                   # callback: http://localhost:8080/auth/github/callback
+#   password:                         # needs email
+# email:
+#   from: Mod Host <mods@example.com>
+
+# The Strata download button's GitHub repository, checked hourly. Without it the button shows a placeholder page.
+# strata:
+#   github_repo: MidnightsFX/Steam_ModManager

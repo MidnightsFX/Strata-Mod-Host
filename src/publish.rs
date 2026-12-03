@@ -1,6 +1,6 @@
 //! `POST /api/v2/communities/{c}/packages`: publish one package zip, or a bundle zip holding package
 //! zips and optional `packages.json` / `packages.yaml` metadata. All or nothing: either every package
-//! and the metadata are written, or nothing is.
+//! and the metadata are written, or nothing is. Also `GET /api/v2/current-user`, which checks a token the same way.
 
 use std::collections::HashSet;
 use std::fs::File;
@@ -32,7 +32,7 @@ use crate::server::AppState;
 use crate::v2::{ApiError, FileError, version_out};
 
 const METADATA_CAP: u64 = 1 << 20;
-/// User API tokens start with this, so they are told apart from `[[publishers]]` tokens at a glance.
+/// User API tokens start with this, so they are told apart from the config's `publishers` tokens at a glance.
 pub const TOKEN_PREFIX: &str = "mh_";
 
 /// Who is publishing: a token from the config, or a signed-up user publishing for their teams.
@@ -94,7 +94,7 @@ pub async fn publish(
     headers: HeaderMap,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let uploader = authenticate(&state, &headers)?;
+    let uploader = authenticate(&state, &headers, true)?;
     let Query(query) = query.map_err(|e| ApiError::bad_request(e.body_text()))?;
     let dir = community_dir(&state, &c).await?;
     let upload = receive(body, &dir, state.config.max_upload_mb << 20).await?;
@@ -120,7 +120,45 @@ pub async fn publish(
     Ok((StatusCode::CREATED, Json(Out { published, metadata_updated: outcome.metadata_updated })).into_response())
 }
 
-fn authenticate(state: &AppState, headers: &HeaderMap) -> Result<Uploader, ApiError> {
+/// `GET /api/v2/current-user`: which teams the request's token may publish under, so a client can check a
+/// token without publishing anything.
+pub async fn current_user(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Result<Response, ApiError> {
+    #[derive(Serialize)]
+    struct Team<'a> {
+        name: &'a str,
+    }
+    #[derive(Serialize)]
+    struct Out<'a> {
+        kind: &'static str,
+        name: &'a str,
+        teams: Vec<Team<'a>>,
+        any_team: bool,
+    }
+    let uploader = authenticate(&state, &headers, false)?;
+    let out = match &uploader {
+        // Owners listed beside "*" change nothing a publish accepts, so they are not offered as the token's teams.
+        Uploader::Publisher(p) if p.any_owner() => {
+            Out { kind: "publisher", name: &p.name, teams: Vec::new(), any_team: true }
+        }
+        Uploader::Publisher(p) => Out {
+            kind: "publisher",
+            name: &p.name,
+            teams: p.owners.iter().map(|name| Team { name }).collect(),
+            any_team: false,
+        },
+        Uploader::User { username, teams, .. } => Out {
+            kind: "user",
+            name: username,
+            teams: teams.iter().map(|name| Team { name }).collect(),
+            any_team: false,
+        },
+    };
+    Ok(Json(out).into_response())
+}
+
+/// Who the request's Bearer token publishes as. `current_user` shares this so the two cannot disagree about a
+/// token; only publishing passes `record`, which stamps the token's last use and saves a config admin's approval.
+fn authenticate(state: &AppState, headers: &HeaderMap, record: bool) -> Result<Uploader, ApiError> {
     let unauthorized =
         || ApiError::new(StatusCode::UNAUTHORIZED, "a valid `Authorization: Bearer <token>` header is required");
     let token = headers
@@ -135,8 +173,11 @@ fn authenticate(state: &AppState, headers: &HeaderMap) -> Result<Uploader, ApiEr
     if !state.config.sign_in_enabled() || !token.starts_with(TOKEN_PREFIX) {
         return Err(unauthorized());
     }
-    let user = state.db.token_user(&hash_secret(token)).map_err(ApiError::internal)?.ok_or_else(unauthorized)?;
-    match auth::effective_state(state, &user) {
+    let hash = hash_secret(token);
+    let found = if record { state.db.token_user(&hash) } else { state.db.find_token_user(&hash) };
+    let user = found.map_err(ApiError::internal)?.ok_or_else(unauthorized)?;
+    let user_state = if record { auth::effective_state(state, &user) } else { auth::approved_state(state, &user) };
+    match user_state {
         UserState::Active => {}
         UserState::Pending => {
             return Err(ApiError::new(StatusCode::FORBIDDEN, "this account is waiting for an admin's approval"));
@@ -588,5 +629,102 @@ mod tests {
         let res = post(&s, "", Some(TOKEN), vec![0u8; (1 << 20) + 1]).await;
         assert_eq!(res.status, StatusCode::PAYLOAD_TOO_LARGE);
         assert!(s.leftovers("valheim").is_empty());
+    }
+
+    async fn current_user(s: &TestServer, token: &str) -> TestResponse {
+        s.get_with("/api/v2/current-user", &[("authorization", &format!("Bearer {token}"))]).await
+    }
+
+    async fn accounts_server(admins: &[&str]) -> TestServer {
+        TestServer::new(
+            |c| {
+                accounts_on(c);
+                c.admins = admins.iter().map(|a| a.to_string()).collect();
+            },
+            &[("valheim/Team-Old-1.0.0.zip", package_zip("Old", "1.0.0", &[]))],
+        )
+        .await
+    }
+
+    fn give_token(s: &TestServer, user_id: i64, token: &str) {
+        s.state.db.create_token(user_id, &hash_secret(token), "ci").unwrap();
+    }
+
+    #[tokio::test]
+    async fn current_user_lists_a_publishers_owners() {
+        let s = server().await;
+        let team = current_user(&s, TOKEN).await;
+        assert_eq!(team.status, StatusCode::OK, "{}", team.text());
+        assert_eq!(
+            team.json(),
+            json!({"kind": "publisher", "name": "team", "teams": [{"name": "Team"}], "any_team": false})
+        );
+        assert!(!team.text().contains(TOKEN));
+        assert_eq!(
+            current_user(&s, ANY).await.json(),
+            json!({"kind": "publisher", "name": "admin", "teams": [], "any_team": true})
+        );
+
+        assert_eq!(s.get("/api/v2/current-user").await.status, StatusCode::UNAUTHORIZED);
+        let wrong = current_user(&s, "wrong-token-000000").await;
+        assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
+        assert!(wrong.json()["error"].as_str().unwrap().contains("Bearer"));
+        let basic = s.get_with("/api/v2/current-user", &[("authorization", &format!("Basic {TOKEN}"))]).await;
+        assert_eq!(basic.status, StatusCode::UNAUTHORIZED);
+        let account_token = current_user(&s, "mh_0123456789abcdef").await;
+        assert_eq!(account_token.status, StatusCode::UNAUTHORIZED, "this server has no accounts");
+    }
+
+    #[tokio::test]
+    async fn current_user_lists_an_accounts_teams_and_writes_nothing() {
+        let s = accounts_server(&[FIRST_ACCOUNT_KEY]).await;
+        let boss = s.account("boss", UserState::Pending);
+        let me = s.account("me", UserState::Active);
+        s.state.db.create_team("Beta", me.user_id).unwrap();
+        s.state.db.create_team("Alpha", me.user_id).unwrap();
+        let mine = "mh_mine-0000000000000000";
+        give_token(&s, me.user_id, mine);
+
+        let res = current_user(&s, mine).await;
+        assert_eq!(res.status, StatusCode::OK, "{}", res.text());
+        assert_eq!(
+            res.json(),
+            json!({"kind": "user", "name": "me", "teams": [{"name": "Alpha"}, {"name": "Beta"}], "any_team": false})
+        );
+        assert!(!res.text().contains(mine));
+        assert!(s.state.db.tokens(me.user_id).unwrap()[0].last_used.is_none(), "asking is not a use");
+
+        let listed = post(&s, "?owner=Alpha", Some(mine), package_zip("New", "1.0.0", &[])).await;
+        assert_eq!(listed.status, StatusCode::CREATED, "{}", listed.text());
+        let unlisted = post(&s, "?owner=Team", Some(mine), package_zip("New", "1.0.0", &[])).await;
+        assert_eq!(unlisted.status, StatusCode::FORBIDDEN);
+        assert!(s.state.db.tokens(me.user_id).unwrap()[0].last_used.is_some(), "publishing is");
+
+        // A pending config admin publishes, and publishing saves the approval; asking answers alike and saves nothing.
+        let boss_token = "mh_boss-0000000000000000";
+        give_token(&s, boss.user_id, boss_token);
+        let res = current_user(&s, boss_token).await;
+        assert_eq!(res.json(), json!({"kind": "user", "name": "boss", "teams": [], "any_team": false}));
+        assert_eq!(s.state.db.user(boss.user_id).unwrap().unwrap().state, UserState::Pending);
+
+        assert_eq!(current_user(&s, "mh_unknown-0000000000000").await.status, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn current_user_refuses_an_account_publishing_would_refuse() {
+        let s = accounts_server(&[]).await;
+        let waiting = s.account("waiting", UserState::Pending);
+        let token = "mh_waiting-00000000000000";
+        give_token(&s, waiting.user_id, token);
+
+        let res = current_user(&s, token).await;
+        assert_eq!(res.status, StatusCode::FORBIDDEN);
+        assert_eq!(res.json(), json!({"error": "this account is waiting for an admin's approval"}));
+        let publish = post(&s, "?owner=Team", Some(token), package_zip("New", "1.0.0", &[])).await;
+        assert_eq!((publish.status, publish.json()), (res.status, res.json()));
+
+        s.state.db.set_state(waiting.user_id, UserState::Disabled).unwrap();
+        let res = current_user(&s, token).await;
+        assert_eq!((res.status, res.json()), (StatusCode::FORBIDDEN, json!({"error": "this account is disabled"})));
     }
 }

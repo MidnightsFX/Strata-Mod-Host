@@ -1,9 +1,11 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 
 use crate::manifest::is_name;
+
+pub const DOCS_URL: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/blob/master/docs/api.md");
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -17,6 +19,8 @@ pub struct Config {
     pub listing_chunk_size: usize,
     pub max_upload_mb: u64,
     pub site_name: String,
+    /// Where the site's API documentation link points; empty hides the link.
+    pub docs_url: String,
     pub signups: Signups,
     /// Sign-in identities (`steam:<id64>`, `discord:<id>`, `github:<id>`, `email:<address>`) that are admins.
     pub admins: Vec<String>,
@@ -40,6 +44,7 @@ impl Default for Config {
             listing_chunk_size: 1000,
             max_upload_mb: 512,
             site_name: "Mod Host".into(),
+            docs_url: DOCS_URL.into(),
             signups: Signups::default(),
             admins: Vec::new(),
             behind_proxy: false,
@@ -65,42 +70,59 @@ pub enum Signups {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct AuthConfig {
+    #[serde(deserialize_with = "listed")]
     pub steam: Option<SteamAuth>,
+    #[serde(deserialize_with = "listed")]
     pub discord: Option<OAuthApp>,
+    #[serde(deserialize_with = "listed")]
     pub github: Option<OAuthApp>,
+    #[serde(deserialize_with = "listed")]
     pub password: Option<PasswordAuth>,
 }
 
-fn yes() -> bool {
-    true
+/// A method listed with nothing under it (`steam:`) is null in YAML, which `Option` reads as absent; listing it turns it on.
+fn listed<'de, D: Deserializer<'de>, T: Deserialize<'de> + Default>(d: D) -> Result<Option<T>, D::Error> {
+    Ok(Some(Option::<T>::deserialize(d)?.unwrap_or_default()))
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct SteamAuth {
-    #[serde(default = "yes")]
     pub enabled: bool,
     /// Optional Steam Web API key, used only to show Steam names.
-    #[serde(default)]
     pub api_key: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct OAuthApp {
-    #[serde(default = "yes")]
-    pub enabled: bool,
-    #[serde(default)]
-    pub client_id: String,
-    #[serde(default)]
-    pub client_secret: String,
+impl Default for SteamAuth {
+    fn default() -> Self {
+        SteamAuth { enabled: true, api_key: String::new() }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PasswordAuth {
-    #[serde(default = "yes")]
+#[serde(default, deny_unknown_fields)]
+pub struct OAuthApp {
     pub enabled: bool,
+    pub client_id: String,
+    pub client_secret: String,
+}
+
+impl Default for OAuthApp {
+    fn default() -> Self {
+        OAuthApp { enabled: true, client_id: String::new(), client_secret: String::new() }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PasswordAuth {
+    pub enabled: bool,
+}
+
+impl Default for PasswordAuth {
+    fn default() -> Self {
+        PasswordAuth { enabled: true }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -138,8 +160,12 @@ pub struct Publisher {
 }
 
 impl Publisher {
+    pub fn any_owner(&self) -> bool {
+        self.owners.iter().any(|o| o == "*")
+    }
+
     pub fn may_publish(&self, owner: &str) -> bool {
-        self.owners.iter().any(|o| o == "*" || o == owner)
+        self.any_owner() || self.owners.iter().any(|o| o == owner)
     }
 
     pub fn sole_owner(&self) -> Option<&str> {
@@ -151,11 +177,15 @@ impl Publisher {
 }
 
 impl Config {
-    /// Reads `path` (or `./modhost.toml` when it exists), then applies `MODHOST_*` overrides.
+    /// Reads `path` (or `./modhost.yaml` when it exists), then applies `MODHOST_*` overrides.
     pub fn load(path: Option<&Path>) -> Result<Config, String> {
         let mut config = match path {
             Some(path) => Self::read(path)?,
-            None if Path::new("modhost.toml").exists() => Self::read(Path::new("modhost.toml"))?,
+            None if Path::new("modhost.yaml").exists() => Self::read(Path::new("modhost.yaml"))?,
+            // Earlier versions read modhost.toml. Starting on defaults would quietly drop its communities and tokens.
+            None if Path::new("modhost.toml").exists() => {
+                return Err("modhost.toml is no longer read: move its settings to modhost.yaml".into());
+            }
             None => Config::default(),
         };
         config.apply_env()?;
@@ -165,7 +195,7 @@ impl Config {
 
     fn read(path: &Path) -> Result<Config, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+        parse(&text).map_err(|e| format!("{}: {e}", path.display()))
     }
 
     fn apply_env(&mut self) -> Result<(), String> {
@@ -238,10 +268,13 @@ impl Config {
                 return Err(format!("publisher {}: owners must be team names or \"*\"", p.name));
             }
         }
+        if !self.docs_url.is_empty() && !is_http_url(&self.docs_url) {
+            return Err(format!("docs_url must be empty or start with http:// or https://, got {}", self.docs_url));
+        }
         if let Some(repo) = &self.strata.github_repo
             && !is_github_repo(repo)
         {
-            return Err(format!("[strata] github_repo must look like owner/name, got {repo:?}"));
+            return Err(format!("strata.github_repo must look like owner/name, got {repo:?}"));
         }
         self.finish_auth()
     }
@@ -258,7 +291,7 @@ impl Config {
             if let Some(app) = app
                 && (app.client_id.is_empty() || app.client_secret.is_empty())
             {
-                return Err(format!("[auth.{name}] needs client_id and client_secret"));
+                return Err(format!("auth.{name} needs client_id and client_secret"));
             }
         }
         if auth.password.as_ref().is_some_and(|p| !p.enabled) {
@@ -267,10 +300,10 @@ impl Config {
         if let Some(email) = &self.email
             && (email.smtp_url.is_empty() || email.from.is_empty())
         {
-            return Err("[email] needs smtp_url and from".into());
+            return Err("email needs smtp_url and from".into());
         }
         if auth.password.is_some() && self.email.is_none() {
-            return Err("[auth.password] needs an [email] section, so forgotten passwords can be reset by email".into());
+            return Err("auth.password needs an email section, so forgotten passwords can be reset by email".into());
         }
         for admin in &mut self.admins {
             let Some((provider, id)) = admin.split_once(':') else {
@@ -305,6 +338,11 @@ impl Config {
     }
 }
 
+/// A file with nothing but comments is null in YAML, which means every default.
+fn parse(text: &str) -> Result<Config, serde_yaml_ng::Error> {
+    Ok(serde_yaml_ng::from_str::<Option<Config>>(text)?.unwrap_or_default())
+}
+
 pub fn is_community_id(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
@@ -327,74 +365,92 @@ pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 mod tests {
     use super::*;
 
+    fn check(text: &str) -> Result<Config, String> {
+        let mut c = parse(text).map_err(|e| e.to_string())?;
+        c.finish().map(|_| c)
+    }
+
     #[test]
     fn defaults_fill_public_url() {
         let mut c = Config::default();
         c.finish().unwrap();
         assert_eq!(c.public_url, "http://localhost:8080");
+        assert_eq!(check("# every setting commented out").unwrap().port, 8080);
+    }
+
+    #[test]
+    fn example_configs_load() {
+        for file in ["modhost.example.yaml", "examples/compose/modhost.yaml", "examples/home-server/modhost.yaml"] {
+            let text = std::fs::read_to_string(file).unwrap();
+            check(&text).unwrap_or_else(|e| panic!("{file}: {e}"));
+        }
     }
 
     #[test]
     fn rejects_bad_settings() {
-        let parse = |text: &str| -> Result<Config, String> {
-            let mut c: Config = toml::from_str(text).map_err(|e| e.to_string())?;
-            c.finish().map(|_| c)
-        };
-        assert!(parse("public_url = \"ftp://x\"").is_err());
-        assert!(parse("[[communities]]\nidentifier = \"Valheim\"").is_err());
-        assert!(parse("[[publishers]]\nname = \"a\"\ntoken = \"short\"\nowners = [\"A\"]").is_err());
-        assert!(parse("unknown_key = 1").is_err());
-        let ok = parse(
-            "public_url = \"https://mods.example.com/\"\n[[communities]]\nidentifier = \"valheim\"\ndefault_owner = \"Me\"\n\
-             [[publishers]]\nname = \"ci\"\ntoken = \"0123456789abcdef\"\nowners = [\"Me\"]",
+        assert!(check("public_url: ftp://x").is_err());
+        assert!(check("communities: [{ identifier: Valheim }]").is_err());
+        assert!(check("publishers: [{ name: a, token: short, owners: [A] }]").is_err());
+        assert!(check("unknown_key: 1").is_err());
+        let ok = check(
+            r#"
+            public_url: https://mods.example.com/
+            communities:
+              - identifier: valheim
+                default_owner: Me
+            publishers:
+              - name: ci
+                token: "0123456789abcdef"
+                owners: [Me]
+            "#,
         )
         .unwrap();
         assert_eq!(ok.public_url, "https://mods.example.com");
         assert_eq!(ok.publisher("0123456789abcdef").unwrap().sole_owner(), Some("Me"));
         assert!(ok.publisher("0123456789abcdeX").is_none());
-        assert!(parse("[strata]\ngithub_repo = \"Owner/Strata\"").is_ok());
-        assert!(parse("[strata]\ngithub_repo = \"Strata\"").is_err());
-        assert!(parse("[strata]\ngithub_repo = \"Owner/../x\"").is_err());
+        assert!(check("strata: { github_repo: Owner/Strata }").is_ok());
+        assert!(check("strata: { github_repo: Strata }").is_err());
+        assert!(check("strata: { github_repo: Owner/../x }").is_err());
+        assert_eq!(check("").unwrap().docs_url, DOCS_URL);
+        assert_eq!(check("docs_url: ''").unwrap().docs_url, "");
+        assert!(check("docs_url: docs/api.md").is_err());
     }
 
     #[test]
     fn auth_settings() {
-        let parse = |text: &str| -> Result<Config, String> {
-            let mut c: Config = toml::from_str(text).map_err(|e| e.to_string())?;
-            c.finish().map(|_| c)
-        };
-        let off = parse("").unwrap();
+        let off = check("").unwrap();
         assert!(!off.sign_in_enabled());
         assert_eq!(off.signups, Signups::Approval);
 
-        let on = parse(
+        let on = check(
             r#"
-            signups = "invite"
-            admins = ["steam:76561198000000000", "email:Me@Example.com"]
-            [auth.steam]
-            [auth.github]
-            client_id = "id"
-            client_secret = "secret"
-            [auth.discord]
-            enabled = false
-            [auth.password]
-            [email]
-            smtp_url = "smtp://localhost:1025"
-            from = "Mods <mods@example.com>"
+            signups: invite
+            admins: ["steam:76561198000000000", "email:Me@Example.com"]
+            auth:
+              steam:
+              github:
+                client_id: id
+                client_secret: secret
+              discord:
+                enabled: false
+              password:
+            email:
+              smtp_url: smtp://localhost:1025
+              from: Mods <mods@example.com>
             "#,
         )
         .unwrap();
         assert!(on.sign_in_enabled());
         assert_eq!(on.signups, Signups::Invite);
         assert!(on.auth.steam.is_some() && on.auth.github.is_some() && on.auth.password.is_some());
-        assert!(on.auth.discord.is_none(), "a disabled section is dropped");
+        assert!(on.auth.discord.is_none(), "a disabled method is dropped");
         assert_eq!(on.admins[1], "email:me@example.com");
 
-        assert!(parse("[auth.password]").unwrap_err().contains("[email]"));
-        assert!(parse("[auth.github]\nclient_id = \"id\"").unwrap_err().contains("client_secret"));
-        assert!(parse("[email]\nfrom = \"a@b.c\"").unwrap_err().contains("smtp_url"));
-        assert!(parse("admins = [\"76561198000000000\"]").is_err());
-        assert!(parse("admins = [\"twitter:me\"]").is_err());
-        assert!(parse("signups = \"open\"").is_err());
+        assert!(check("auth: { password: }").unwrap_err().contains("email"));
+        assert!(check("auth: { github: { client_id: id } }").unwrap_err().contains("client_secret"));
+        assert!(check("email: { from: a@b.c }").unwrap_err().contains("smtp_url"));
+        assert!(check(r#"admins: ["76561198000000000"]"#).is_err());
+        assert!(check(r#"admins: ["twitter:me"]"#).is_err());
+        assert!(check("signups: open").is_err());
     }
 }

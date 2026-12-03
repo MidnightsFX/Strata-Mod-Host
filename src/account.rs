@@ -201,7 +201,10 @@ async fn account(
             }
             section.panel {
                 h2 { "API tokens" }
-                p.muted { "A token publishes for your teams from a script or CI, with " code { "Authorization: Bearer <token>" } "." }
+                p.muted {
+                    "A token publishes for your teams from a script or CI, with " code { "Authorization: Bearer <token>" } ". "
+                    (pages::docs_link(&state, "#publishing", "How to publish"))
+                }
                 @if !tokens.is_empty() {
                     table {
                         thead { tr { th { "Name" } th { "Created" } th { "Last used" } th {} } }
@@ -368,7 +371,7 @@ async fn revoke_token(
     }
 }
 
-/// Owner names already used by packages or by `[[publishers]]`, in lower case. A team with one of these
+/// Owner names already used by packages or by the config's `publishers`, in lower case. A team with one of these
 /// names would take over those packages, so only an admin may create it.
 pub fn claimed_owners(state: &AppState) -> HashSet<String> {
     let index = state.index();
@@ -760,6 +763,8 @@ mod tests {
         let _admin = s.account("admin", UserState::Active);
         let me = s.account("me", UserState::Active);
         s.post_form("/teams", Some(&me), &[("name", "Mine")]).await;
+        let publishing_docs = format!("<a href=\"{}#publishing\">", crate::config::DOCS_URL);
+        assert!(s.get_as("/account/", &me).await.text().contains(&publishing_docs));
 
         let page = s.post_form("/account/tokens", Some(&me), &[("name", "ci")]).await;
         assert_eq!(page.status, 200);

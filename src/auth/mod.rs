@@ -125,14 +125,19 @@ pub fn is_admin(state: &AppState, user_id: i64) -> bool {
 }
 
 /// Admins listed in the config are approved however their account started.
+pub fn approved_state(state: &AppState, user: &User) -> UserState {
+    if user.state == UserState::Pending && is_admin(state, user.id) { UserState::Active } else { user.state }
+}
+
+/// `approved_state`, saving an admin's approval to the account.
 pub fn effective_state(state: &AppState, user: &User) -> UserState {
-    if user.state == UserState::Pending && is_admin(state, user.id) {
-        if let Err(e) = state.db.set_state(user.id, UserState::Active) {
-            error!("approving admin {} failed: {e}", user.username);
-        }
-        return UserState::Active;
+    let approved = approved_state(state, user);
+    if approved != user.state
+        && let Err(e) = state.db.set_state(user.id, approved)
+    {
+        error!("approving admin {} failed: {e}", user.username);
     }
-    user.state
+    approved
 }
 
 pub fn read_cookie(headers: &HeaderMap, name: &str) -> Option<String> {

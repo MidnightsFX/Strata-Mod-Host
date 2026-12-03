@@ -1,0 +1,36 @@
+# modhost's settings for the deployment. compose.yaml sets public_url from MODHOST_DOMAIN, and the
+# image sets the bind address and the /packages and /data folders.
+# modhost.example.yaml at the repository root lists every setting.
+
+site_name: Mod Host
+
+# Caddy is in front, so sign-in limits use the visitor's address it passes on.
+behind_proxy: true
+
+# Cloudflare's proxy refuses request bodies over 100 MB on the free plan. A larger upload would
+# get Cloudflare's error page instead of modhost's answer.
+max_upload_mb: 100
+
+# Sign-in and uploads by users: list yourself as an admin and turn on a sign-in method at the end.
+# signups: approval                   # or invite
+# admins: ["steam:76561198000000000"]
+
+communities:
+  - identifier: valheim               # the folder: packages/valheim
+    name: Valheim
+    wiki_url: https://valheim.fandom.com
+    categories: [Mods, Modpacks, Libraries, Tools, Client-side, Server-side]
+
+strata:
+  github_repo: MidnightsFX/Steam_ModManager
+
+# Sign-in methods. Secrets go in .env, not here.
+# auth:
+#   steam:
+#   discord:
+#     client_id: ""                   # redirect: https://mods.example.com/auth/discord/callback
+#   github:
+#     client_id: ""                   # callback: https://mods.example.com/auth/github/callback
+#   password:                         # needs email
+# email:
+#   from: Mod Host <mods@example.com>

@@ -29,9 +29,9 @@ pub enum Mailer {
 impl Mailer {
     pub fn from_config(config: &Config) -> Result<Mailer, String> {
         let Some(email) = &config.email else { return Ok(Mailer::Off) };
-        let from: Mailbox = email.from.parse().map_err(|e| format!("[email] from {:?}: {e}", email.from))?;
+        let from: Mailbox = email.from.parse().map_err(|e| format!("email.from {:?}: {e}", email.from))?;
         let transport = AsyncSmtpTransport::<Tokio1Executor>::from_url(&email.smtp_url)
-            .map_err(|e| format!("[email] smtp_url: {e}"))?
+            .map_err(|e| format!("email.smtp_url: {e}"))?
             .build();
         Ok(Mailer::Smtp { transport, from })
     }
@@ -39,7 +39,7 @@ impl Mailer {
     /// Sends in the background; a failure is logged, because the person waiting is told to check their inbox either way.
     pub fn send(&self, to: &str, subject: &str, body: String) {
         match self {
-            Mailer::Off => warn!(to, "no [email] configured, so \"{subject}\" was not sent"),
+            Mailer::Off => warn!(to, "no email configured, so \"{subject}\" was not sent"),
             Mailer::Memory(sent) => {
                 sent.lock().unwrap().push(Mail { to: to.into(), subject: subject.into(), body });
             }

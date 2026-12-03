@@ -21,7 +21,7 @@ services:
       MODHOST_GITHUB_CLIENT_SECRET: ${MODHOST_GITHUB_CLIENT_SECRET:-}
       MODHOST_SMTP_URL: ${MODHOST_SMTP_URL:-}
     volumes:
-      - ./modhost.toml:/config/modhost.toml:ro
+      - ./modhost.yaml:/config/modhost.yaml:ro
       # The container runs as user 10001. Reading zips needs nothing more, but publishing through
       # the API on a Linux host needs that user to be able to write here: sudo chown -R 10001 packages
       - ./packages:/packages

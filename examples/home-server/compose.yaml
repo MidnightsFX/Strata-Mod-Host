@@ -2,11 +2,11 @@
 # Cloudflare records on this network's public address. See README.md in this folder. On the server:
 #
 #   docker compose up -d --build
-name: strata
+name: modhost-home
 
 services:
   modhost:
-    build: ..
+    build: ../..
     image: steam-modhost
     environment:
       MODHOST_PUBLIC_URL: https://${MODHOST_DOMAIN:?set MODHOST_DOMAIN in .env}
@@ -15,7 +15,7 @@ services:
       MODHOST_GITHUB_CLIENT_SECRET: ${MODHOST_GITHUB_CLIENT_SECRET:-}
       MODHOST_SMTP_URL: ${MODHOST_SMTP_URL:-}
     volumes:
-      - ./modhost.toml:/config/modhost.toml:ro
+      - ./modhost.yaml:/config/modhost.yaml:ro
       # Must be writable by the container's user 10001: sudo chown -R 10001 packages
       - ./packages:/packages
       - data:/data

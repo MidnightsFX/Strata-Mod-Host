@@ -202,7 +202,7 @@ pub fn buttons(state: &AppState, community: Option<&str>) -> Markup {
         div.strata {
             @if let Some(c) = community.filter(|c| supports(c)) {
                 a.button href=(add_source_link(state, c)) title="Opens Strata and adds this server to its mod sources" {
-                    "Add Mod Source to Strata"
+                    "Add to Strata"
                 }
             }
             @if let Some((version, a)) = &installer {
@@ -242,7 +242,7 @@ async fn strata_page(State(state): State<Arc<AppState>>, MaybeViewer(viewer): Ma
         @if !communities.is_empty() {
             h2 { "Adding this server to Strata" }
             p {
-                "With Strata installed, the " strong { "Add Mod Source to Strata" } " button does this in one click. "
+                "With Strata installed, the " strong { "Add to Strata" } " button does this in one click. "
                 "To do it by hand, open Strata's Settings, choose " strong { "Add a source…" } " under Mod sources, "
                 "enter the following, then " strong { "Check and add" } " and " strong { "Save settings" } "."
             }
@@ -351,7 +351,7 @@ mod tests {
             Endpoints { github_api: github.clone(), ..Endpoints::default() },
         )
         .await;
-        let add = "href=\"strata://add-source?url=http%3A%2F%2Fmodhost.test&amp;community=valheim&amp;name=Our+Mods\"";
+        let add = "href=\"strata://add-source?url=http%3A%2F%2Fmodhost.test&amp;community=valheim&amp;name=Our+Mods\" title=\"Opens Strata and adds this server to its mod sources\">Add to Strata</a>";
         let installer = "https://github.com/Owner/Strata/releases/download/v0.3.0/strata_0.3.0_x64-setup.exe";
 
         let home = s.get("/").await.text();

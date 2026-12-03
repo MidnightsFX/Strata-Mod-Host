@@ -78,6 +78,34 @@ CREATE TABLE uploads (
 );
 ";
 
+/// Schema 2. Owner and name are matched without regard to case, like teams and packages.
+const MODPACKS: &str = "
+CREATE TABLE modpacks (
+    id INTEGER PRIMARY KEY,
+    community TEXT NOT NULL,
+    owner TEXT NOT NULL COLLATE NOCASE,
+    name TEXT NOT NULL COLLATE NOCASE,
+    description TEXT NOT NULL,
+    created INTEGER NOT NULL,
+    updated INTEGER NOT NULL,
+    latest INTEGER NOT NULL,
+    UNIQUE (community, owner, name)
+);
+CREATE TABLE modpack_revisions (
+    modpack_id INTEGER NOT NULL REFERENCES modpacks(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL,
+    definition TEXT NOT NULL,
+    changelog TEXT NOT NULL,
+    created INTEGER NOT NULL,
+    created_by TEXT NOT NULL,
+    PRIMARY KEY (modpack_id, revision)
+);
+ALTER TABLE api_tokens ADD COLUMN scope TEXT NOT NULL DEFAULT 'all';
+";
+
+/// Applied in order; `PRAGMA user_version` counts how many a database has had.
+const MIGRATIONS: &[&str] = &[SCHEMA, MODPACKS];
+
 pub fn now() -> i64 {
     chrono::Utc::now().timestamp()
 }
@@ -268,10 +296,11 @@ impl Db {
         conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;")
             .map_err(fail)?;
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(fail)?;
-        if version == 0 {
-            conn.execute_batch(&format!("BEGIN; {SCHEMA} PRAGMA user_version = 1; COMMIT;")).map_err(fail)?;
-        } else if version > 1 {
+        if version > MIGRATIONS.len() as i64 {
             return Err(format!("{} was written by a newer modhost (schema {version})", path.display()));
+        }
+        for (done, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
+            conn.execute_batch(&format!("BEGIN; {sql} PRAGMA user_version = {}; COMMIT;", done + 1)).map_err(fail)?;
         }
         Ok(Db { conn: Mutex::new(conn) })
     }
@@ -469,10 +498,9 @@ impl Db {
         .collect()
     }
 
-    /// The token's owner, recording the use.
-    pub fn token_user(&self, hash: &str) -> DbResult<Option<User>> {
-        let conn = self.conn();
-        let user = conn
+    /// The token's owner, without recording the use.
+    pub fn find_token_user(&self, hash: &str) -> DbResult<Option<User>> {
+        self.conn()
             .query_row(
                 &format!(
                     "SELECT {USER_COLUMNS} FROM api_tokens JOIN users ON users.id = api_tokens.user_id \
@@ -481,9 +509,14 @@ impl Db {
                 [hash],
                 user_row,
             )
-            .optional()?;
+            .optional()
+    }
+
+    /// The token's owner, recording the use.
+    pub fn token_user(&self, hash: &str) -> DbResult<Option<User>> {
+        let user = self.find_token_user(hash)?;
         if user.is_some() {
-            conn.execute("UPDATE api_tokens SET last_used = ?1 WHERE hash = ?2", params![now(), hash])?;
+            self.conn().execute("UPDATE api_tokens SET last_used = ?1 WHERE hash = ?2", params![now(), hash])?;
         }
         Ok(user)
     }

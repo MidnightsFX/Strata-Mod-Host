@@ -35,7 +35,7 @@ modhost: a self-hosted mod source with a Thunderstore-compatible package listing
 
 Usage: modhost [--config <path>]
 
-The config file defaults to ./modhost.toml when it exists (or MODHOST_CONFIG).
+The config file defaults to ./modhost.yaml when it exists (or MODHOST_CONFIG).
 MODHOST_BIND_ADDRESS, MODHOST_PORT, MODHOST_PUBLIC_URL, MODHOST_PACKAGES_DIR and
 MODHOST_DATA_DIR override the matching settings. MODHOST_STEAM_API_KEY,
 MODHOST_DISCORD_CLIENT_SECRET, MODHOST_GITHUB_CLIENT_SECRET and MODHOST_SMTP_URL fill in

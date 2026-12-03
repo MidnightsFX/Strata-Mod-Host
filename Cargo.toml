@@ -3,6 +3,7 @@ name = "steam-modhost"
 version = "0.1.0"
 edition = "2024"
 description = "Self-hosted mod source with a Thunderstore-compatible package listing"
+repository = "https://github.com/MidnightsFX/PrivateModHost"
 publish = false
 
 [[bin]]
@@ -31,7 +32,6 @@ serde_yaml_ng = "0.10"
 sha2 = "0.11"
 tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "sync", "time", "net", "signal", "io-util"] }
-toml = "1"
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.7", features = ["fs"] }
 tracing = "0.1"

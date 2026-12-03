@@ -66,11 +66,20 @@ fn layout(state: &AppState, viewer: Option<&Viewer>, title: &str, body: Markup) 
                         }
                     }
                     main { (body) }
+                    @if !state.config.docs_url.is_empty() {
+                        footer.site { (docs_link(state, "", "API documentation")) }
+                    }
                 }
             }
         }
         .into_string(),
     )
+}
+
+/// A link into the API docs, or nothing when the config turns them off.
+pub fn docs_link(state: &AppState, section: &str, text: &str) -> Markup {
+    let docs = &state.config.docs_url;
+    html! { @if !docs.is_empty() { a href={ (docs) (section) } { (text) } } }
 }
 
 /// A page that can differ per signed-in person, so shared caches must not keep it.
@@ -141,7 +150,7 @@ fn source_urls(state: &AppState, c: &Community) -> Markup {
         dl.source {
             dt { "Listing URL" } dd { code { (state.urls.listing_index(&c.id)) } }
             dt { "Plain listing" } dd { code { (state.urls.v1_packages(&c.id)) } }
-            dt { "API" } dd { code { (state.urls.community_api(&c.id)) } }
+            dt { "API" } dd { code { (state.urls.community_api(&c.id)) } " " (docs_link(state, "#api-v2", "docs")) }
         }
     }
 }
@@ -428,6 +437,9 @@ mod tests {
         let home = s.get("/").await;
         assert_eq!(home.status, StatusCode::OK);
         assert!(home.text().contains("http://modhost.test/c/valheim/api/v1/package-listing-index/"));
+        let docs = crate::config::DOCS_URL;
+        assert!(home.text().contains(&format!("<a href=\"{docs}\">API documentation</a>")));
+        assert!(home.text().contains(&format!("<a href=\"{docs}#api-v2\">docs</a>")));
 
         let list = s.get("/c/valheim/?q=lib").await.text();
         assert!(list.contains(">Lib</a>") && !list.contains(">Mod</a>"));
@@ -441,6 +453,21 @@ mod tests {
 
         assert_eq!(s.get("/c/valheim/p/Team/Nope/").await.status, StatusCode::NOT_FOUND);
         assert_eq!(s.get("/static/style.css").await.headers[header::CONTENT_TYPE], "text/css; charset=utf-8");
+    }
+
+    #[tokio::test]
+    async fn docs_links_follow_the_config() {
+        let elsewhere = TestServer::new(|c| c.docs_url = "https://docs.example.com/api".into(), &[]).await;
+        assert!(
+            elsewhere.get("/").await.text().contains("<a href=\"https://docs.example.com/api\">API documentation</a>")
+        );
+        let off = TestServer::new(
+            |c| c.docs_url = String::new(),
+            &[("valheim/Team-Lib-1.0.0.zip", package_zip("Lib", "1.0.0", &[]))],
+        )
+        .await;
+        let home = off.get("/").await.text();
+        assert!(!home.contains("API documentation") && !home.contains(">docs</a>") && !home.contains("<footer"));
     }
 
     #[tokio::test]
