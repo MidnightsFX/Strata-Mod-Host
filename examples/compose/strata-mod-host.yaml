@@ -39,7 +39,3 @@ communities:
 #   password:                         # needs email
 # email:
 #   from: Strata Mod Host <mods@example.com>
-
-# The Strata download button's GitHub repository, checked hourly. Without it the button shows a placeholder page.
-# strata:
-#   github_repo: MidnightsFX/Steam_ModManager

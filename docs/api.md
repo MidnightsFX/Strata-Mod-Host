@@ -2,8 +2,8 @@
 
 A Strata Mod Host server has two APIs:
 
-- **The mod manager listing (v1)** at `/c/{community}/api/v1/`. Strata, r2modman and other mod managers install
-  from it.
+- **The mod manager listing (v1)** at `/c/{community}/api/v1/`. [Strata](https://github.com/MidnightsFX/Strata-ModManager),
+  r2modman and other mod managers install from it.
 - **The server's own API (v2)** at `/api/v2/`. It looks up exact packages and versions, many at once if needed, and
   serves READMEs, changelogs, incompatibilities and load priority. It is also how packages are published.
 

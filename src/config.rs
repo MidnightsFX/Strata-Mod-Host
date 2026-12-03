@@ -133,11 +133,20 @@ pub struct EmailConfig {
     pub from: String,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+pub const STRATA_REPO: &str = "MidnightsFX/Strata-ModManager";
+
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct StrataConfig {
-    /// `owner/name` of the GitHub repository whose latest release the download button offers.
+    /// `owner/name` of the GitHub repository whose latest release the download button offers; `null` in the config
+    /// turns the lookups off.
     pub github_repo: Option<String>,
+}
+
+impl Default for StrataConfig {
+    fn default() -> Self {
+        Self { github_repo: Some(STRATA_REPO.into()) }
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -416,6 +425,9 @@ mod tests {
         assert_eq!(ok.public_url, "https://mods.example.com");
         assert_eq!(ok.publisher("0123456789abcdef").unwrap().sole_owner(), Some("Me"));
         assert!(ok.publisher("0123456789abcdeX").is_none());
+        assert_eq!(check("").unwrap().strata.github_repo.as_deref(), Some(STRATA_REPO));
+        assert_eq!(check("strata: {}").unwrap().strata.github_repo.as_deref(), Some(STRATA_REPO));
+        assert_eq!(check("strata: { github_repo: null }").unwrap().strata.github_repo, None);
         assert!(check("strata: { github_repo: Owner/Strata }").is_ok());
         assert!(check("strata: { github_repo: Strata }").is_err());
         assert!(check("strata: { github_repo: Owner/../x }").is_err());

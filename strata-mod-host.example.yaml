@@ -69,7 +69,7 @@ communities:
 #   smtp_url: smtps://user:password@smtp.example.com:465   # smtp://host:25 for a server without TLS
 #   from: Strata Mod Host <mods@example.com>
 
-# The download button offers the latest public release of this GitHub repository (owner/name),
-# looked up hourly. Without it the button leads to a page saying Strata isn't available yet.
+# The Strata download button offers the latest public release of this GitHub repository (owner/name),
+# looked up hourly. null stops the lookups, and the button then leads to a page linking to Strata's releases.
 # strata:
-#   github_repo: MidnightsFX/Steam_ModManager
+#   github_repo: MidnightsFX/Strata-ModManager

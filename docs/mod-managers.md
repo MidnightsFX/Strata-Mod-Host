@@ -2,25 +2,28 @@
 
 ## Strata buttons
 
-The home page and the Valheim community page start with two buttons:
+[Strata](https://github.com/MidnightsFX/Strata-ModManager) is a mod manager for Windows and Linux. The home page and
+the Valheim community page start with two buttons for it:
 
 - **Add to Strata Modmanager** opens `strata://add-source?url={public_url}&community=valheim&name={site_name}`. Strata asks once,
   then adds the server to its Valheim mod sources, or says it has it already. Strata takes mods from servers only for
   Valheim so far, so other communities don't show this button.
-- **Download Strata Modmanager** links straight to the Windows installer of Strata's latest GitHub release. Without a
-  release it leads to `/strata/`, which says Strata isn't available for download yet. `/strata/` also lists the Linux
+- **Download Strata Modmanager** links straight to the Windows installer of Strata's
+  [latest release](https://github.com/MidnightsFX/Strata-ModManager/releases/latest). Until the server has seen a
+  release it leads to `/strata/`, which links to Strata's releases on GitHub. `/strata/` also lists the Linux
   downloads and how to add the server by hand.
 
-The server asks GitHub for the latest release of the repository named in `strata` once an hour, and keeps the answer
-in `<data_dir>/strata-release.json` so a restart offers it at once:
+The server asks GitHub for the latest release of Strata's repository once an hour, and keeps the answer in
+`<data_dir>/strata-release.json` so a restart offers it at once. `github_repo` names another repository, such as a
+fork, and `null` stops the lookups:
 
 ```yaml
 strata:
-  github_repo: MidnightsFX/Steam_ModManager
+  github_repo: MidnightsFX/Strata-ModManager   # the default; null never calls GitHub
 ```
 
-Without `github_repo` it never calls GitHub. It calls without a token, so it sees only public releases (not drafts or
-pre-releases), and GitHub allows 60 calls an hour per address; unchanged answers don't count. Strata's release workflow
+It calls without a token, so it sees only public releases (not drafts or pre-releases), and GitHub allows 60 calls an
+hour per address; unchanged answers don't count. Strata's release workflow
 names its files `strata_<version>_x64-setup.exe`, `_amd64.AppImage` and `_amd64.deb`, and the buttons pick them by
 those endings.
 

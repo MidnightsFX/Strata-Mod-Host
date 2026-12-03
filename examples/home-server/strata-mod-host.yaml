@@ -21,9 +21,6 @@ communities:
     wiki_url: https://valheim.fandom.com
     categories: [Mods, Modpacks, Libraries, Tools, Client-side, Server-side]
 
-strata:
-  github_repo: MidnightsFX/Steam_ModManager
-
 # Sign-in methods. Secrets go in .env, not here.
 # auth:
 #   steam:

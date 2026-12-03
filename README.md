@@ -3,7 +3,7 @@
 ![Strata Mod Host's home page with three game communities](docs/images/landing-page.png)
 
 A self-hosted mod source for Steam games. Drop mod package zips into a folder per game and Strata Mod Host serves
-them to mod managers such as Strata and r2modman, with a browsable site, an API, modpacks, and optional sign-in, teams
+them to mod managers such as [Strata](https://github.com/MidnightsFX/Strata-ModManager) and r2modman, with a browsable site, an API, modpacks, and optional sign-in, teams
 and uploads. One binary for Windows and Linux, or a Docker image.
 
 ## Install
@@ -64,7 +64,7 @@ config file and sign-in settings.
 
 Any folder under `packages/` already serves a game's mods. A PR for a new game turns on Strata for it:
 
-1. Check that [Strata](https://github.com/MidnightsFX/Steam_ModManager) supports the game.
+1. Check that [Strata](https://github.com/MidnightsFX/Strata-ModManager) supports the game.
 2. Add the game's community id, as Strata names it (for example `lethal-company`), to `COMMUNITIES` in
    [src/strata.rs](src/strata.rs).
 3. Modpacks share only settings under `BepInEx/config/` ([src/modpacks.rs](src/modpacks.rs)). If the game's mods keep

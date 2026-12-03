@@ -16,7 +16,7 @@ use tokio::time::MissedTickBehavior;
 use tracing::{info, warn};
 
 use crate::auth::MaybeViewer;
-use crate::config::Config;
+use crate::config::{Config, STRATA_REPO};
 use crate::pages::{self, human_size};
 use crate::server::{AppState, lock, write_atomic};
 
@@ -157,7 +157,7 @@ pub async fn check_release(state: &AppState) {
     if changed || first && new.release.is_none() {
         match &new.release {
             Some(r) => info!("Strata download: version {} from {repo}", r.version),
-            None => info!("{repo} has no public release, so the Strata download button shows a placeholder page"),
+            None => info!("{repo} has no public release, so the Strata download button leads to /strata/"),
         }
     }
     let path = cache_path(&state.config);
@@ -200,8 +200,13 @@ pub fn modpack_link(state: &AppState, community: &str, owner: &str, name: &str) 
     format!("strata://modpack?{}", serde_urlencoded::to_string(query).unwrap_or_default())
 }
 
+/// Strata's releases on GitHub, for when the server has no release to offer.
+fn releases_url(state: &AppState) -> String {
+    format!("https://github.com/{}/releases/latest", state.config.strata.github_repo.as_deref().unwrap_or(STRATA_REPO))
+}
+
 /// The buttons at the top of the home and community pages. Without a release to offer, the download
-/// button leads to the Strata page, which says so.
+/// button leads to the Strata page, which links to Strata's releases on GitHub.
 pub fn buttons(state: &AppState, community: Option<&str>) -> Markup {
     let help = state.urls.path("/strata/");
     let installer = release(state).and_then(|r| r.windows.map(|a| (r.version, a)));
@@ -244,7 +249,7 @@ async fn strata_page(State(state): State<Arc<AppState>>, MaybeViewer(viewer): Ma
                 @if let Some(a) = &r.deb { (file("Debian and Ubuntu package", a)) }
             }
         } @else {
-            p { "Strata isn't available for download yet." }
+            p { "Download Strata from its " a href=(releases_url(&state)) { "releases on GitHub" } "." }
         }
         @if !communities.is_empty() {
             h2 { "Adding this server to Strata" }
@@ -364,7 +369,8 @@ mod tests {
         let home = s.get("/").await.text();
         assert!(home.contains(add), "{home}");
         assert!(home.contains("href=\"http://modhost.test/strata/\">Download Strata Modmanager"), "{home}");
-        assert!(s.get("/strata/").await.text().contains("isn't available for download yet"));
+        let page = s.get("/strata/").await.text();
+        assert!(page.contains("href=\"https://github.com/Owner/Strata/releases/latest\""), "{page}");
 
         check_release(&s.state).await;
         let list = s.get("/c/valheim/").await.text();
@@ -409,5 +415,6 @@ mod tests {
         assert!(s.get("/c/valheim/").await.text().contains("strata://add-source?"));
         let help = s.get("/strata/").await.text();
         assert!(help.contains("<code>valheim</code>") && !help.contains("<code>lethal-company</code>"), "{help}");
+        assert!(help.contains("href=\"https://github.com/MidnightsFX/Strata-ModManager/releases/latest\""), "{help}");
     }
 }
