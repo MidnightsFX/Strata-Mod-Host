@@ -61,9 +61,9 @@ impl AppState {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
         let counts = load_downloads(&downloads_path(&config))?;
-        let db = Db::open(&config.data_dir.join("modhost.db"))?;
+        let db = Db::open(&config.data_dir.join("strata-mod-host.db"))?;
         let http = reqwest::Client::builder()
-            .user_agent(concat!("modhost/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("strata-mod-host/", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_secs(20))
             .build()
             .map_err(|e| format!("setting up the HTTP client: {e}"))?;
@@ -148,7 +148,7 @@ fn load_downloads(path: &Path) -> Result<HashMap<String, u64>, String> {
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let dir = path.parent().unwrap_or(Path::new("."));
-    let mut temp = tempfile::Builder::new().prefix(".modhost-").suffix(".tmp").tempfile_in(dir)?;
+    let mut temp = tempfile::Builder::new().prefix(".strata-mod-host-").suffix(".tmp").tempfile_in(dir)?;
     temp.write_all(bytes)?;
     temp.persist(path).map_err(|e| e.error)?;
     Ok(())

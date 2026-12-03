@@ -1,7 +1,8 @@
-# Copy to modhost.yaml and adjust. Every setting is optional; these are the defaults unless noted.
-# MODHOST_BIND_ADDRESS, MODHOST_PORT, MODHOST_PUBLIC_URL, MODHOST_PACKAGES_DIR and MODHOST_DATA_DIR
-# override the matching settings. MODHOST_STEAM_API_KEY, MODHOST_DISCORD_CLIENT_SECRET,
-# MODHOST_GITHUB_CLIENT_SECRET and MODHOST_SMTP_URL fill in the secrets of sections below.
+# Copy to strata-mod-host.yaml and adjust. Every setting is optional; these are the defaults unless noted.
+# STRATA_MOD_HOST_BIND_ADDRESS, STRATA_MOD_HOST_PORT, STRATA_MOD_HOST_PUBLIC_URL, STRATA_MOD_HOST_PACKAGES_DIR and
+# STRATA_MOD_HOST_DATA_DIR override the matching settings. STRATA_MOD_HOST_STEAM_API_KEY,
+# STRATA_MOD_HOST_DISCORD_CLIENT_SECRET, STRATA_MOD_HOST_GITHUB_CLIENT_SECRET and STRATA_MOD_HOST_SMTP_URL fill in the
+# secrets of sections below.
 
 bind_address: 127.0.0.1     # 0.0.0.0 to accept connections from other machines
 port: 8080
@@ -12,13 +13,13 @@ port: 8080
 # public_url: https://mods.example.com
 
 packages_dir: packages      # one folder per community: packages/valheim/*.zip
-data_dir: data              # download counts, game art, and modhost.db with the accounts
+data_dir: data              # download counts, game art, and strata-mod-host.db with the accounts
 rescan_interval_secs: 30    # how often the folders are checked for changes
 listing_chunk_size: 1000    # packages per gzipped listing chunk
 max_upload_mb: 512          # largest publish the API or the upload page accepts
-site_name: Mod Host
+site_name: Strata Mod Host
 # Where the API documentation link on every page points; "" removes the link. Defaults to docs/api.md on GitHub.
-# docs_url: https://github.com/MidnightsFX/PrivateModHost/blob/master/docs/api.md
+# docs_url: https://github.com/MidnightsFX/Strata-Mod-Host/blob/master/docs/api.md
 
 # Accounts: people sign in, form teams and upload. Off until a method under auth at the end is listed.
 # signups: approval         # anyone can sign up and waits for an admin; invite: only invite links
@@ -66,7 +67,7 @@ communities:
 
 # email:
 #   smtp_url: smtps://user:password@smtp.example.com:465   # smtp://host:25 for a server without TLS
-#   from: Mod Host <mods@example.com>
+#   from: Strata Mod Host <mods@example.com>
 
 # The download button offers the latest public release of this GitHub repository (owner/name),
 # looked up hourly. Without it the button leads to a page saying Strata isn't available yet.

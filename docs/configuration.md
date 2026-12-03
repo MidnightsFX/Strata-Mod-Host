@@ -1,24 +1,25 @@
 # Running and configuring
 
 ```sh
-modhost                                  # reads ./modhost.yaml if it exists
-modhost --config path/to/modhost.yaml
+strata-mod-host                                         # reads ./strata-mod-host.yaml if it exists
+strata-mod-host --config path/to/strata-mod-host.yaml
 ```
 
-modhost works in the folder it starts in. The Windows installer's Start menu entry starts it in the install folder,
-`%LOCALAPPDATA%\Programs\ModHost`. With no config it serves `./packages` on 127.0.0.1:8080 and keeps download counts
-and the accounts database in `./data`. To change settings, copy [modhost.example.yaml](../modhost.example.yaml) to `modhost.yaml`; it lists every
-setting with its default.
+Strata Mod Host works in the folder it starts in. The Windows installer's Start menu entry starts it in the install
+folder, `%LOCALAPPDATA%\Programs\Strata Mod Host`. With no config it serves `./packages` on 127.0.0.1:8080 and keeps
+download counts and the accounts database in `./data`. To change settings, copy
+[strata-mod-host.example.yaml](../strata-mod-host.example.yaml) to `strata-mod-host.yaml`; it lists every setting with
+its default.
 
 ## Environment variables
 
 | Variable | Overrides |
 | --- | --- |
-| `MODHOST_CONFIG` | the config file's path |
-| `MODHOST_BIND_ADDRESS`, `MODHOST_PORT` | `bind_address`, `port` |
-| `MODHOST_PUBLIC_URL` | `public_url` |
-| `MODHOST_PACKAGES_DIR`, `MODHOST_DATA_DIR` | `packages_dir`, `data_dir` |
-| `MODHOST_STEAM_API_KEY`, `MODHOST_DISCORD_CLIENT_SECRET`, `MODHOST_GITHUB_CLIENT_SECRET`, `MODHOST_SMTP_URL` | the secrets of sections the config has (see [Accounts and uploads](accounts.md)) |
+| `STRATA_MOD_HOST_CONFIG` | the config file's path |
+| `STRATA_MOD_HOST_BIND_ADDRESS`, `STRATA_MOD_HOST_PORT` | `bind_address`, `port` |
+| `STRATA_MOD_HOST_PUBLIC_URL` | `public_url` |
+| `STRATA_MOD_HOST_PACKAGES_DIR`, `STRATA_MOD_HOST_DATA_DIR` | `packages_dir`, `data_dir` |
+| `STRATA_MOD_HOST_STEAM_API_KEY`, `STRATA_MOD_HOST_DISCORD_CLIENT_SECRET`, `STRATA_MOD_HOST_GITHUB_CLIENT_SECRET`, `STRATA_MOD_HOST_SMTP_URL` | the secrets of sections the config has (see [Accounts and uploads](accounts.md)) |
 
 ## public_url
 
@@ -28,7 +29,7 @@ when it is the address people open in their browser. Set it to the address clien
 
 ## Documentation link
 
-Every page links to the [API docs](api.md) at the bottom. To link somewhere else, such as your own copy of the docs,
+Every page links to the [API docs](api.md) at the top right. To link somewhere else, such as your own copy of the docs,
 set `docs_url`; `docs_url: ""` removes the link.
 
 ## The site's pages

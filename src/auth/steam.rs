@@ -128,7 +128,7 @@ mod tests {
     async fn begin(s: &TestServer, query: &str) -> (String, String) {
         let res = s.get(&format!("/auth/steam/{query}")).await;
         assert_eq!(res.status, 303, "{}", res.text());
-        let cookie = res.cookie("modhost_auth").unwrap();
+        let cookie = res.cookie("strata_mod_host_auth").unwrap();
         let state = cookie.split_once('=').unwrap().1.to_string();
         assert!(res.location().contains(&format!("state%3D{state}")), "{}", res.location());
         (state, cookie)
@@ -166,13 +166,13 @@ mod tests {
         let res = come_back(&s, &cookie, &answer(&mock, &state)).await;
         assert_eq!(res.status, 303, "{}", res.text());
         assert_eq!(res.location(), "http://modhost.test/upload/");
-        let session = res.set_cookie("modhost_session").unwrap();
+        let session = res.set_cookie("strata_mod_host_session").unwrap();
         assert!(session.contains("HttpOnly") && session.contains("SameSite=Lax") && !session.contains("Secure"));
-        assert!(res.set_cookie("modhost_auth").unwrap().contains("Max-Age=0"));
+        assert!(res.set_cookie("strata_mod_host_auth").unwrap().contains("Max-Age=0"));
 
         let identity = s.state.db.identity(&format!("steam:{STEAM_ID}")).unwrap().unwrap();
         assert_eq!(s.state.db.user(identity.user_id).unwrap().unwrap().state, UserState::Pending);
-        let page = s.get_with("/account/", &[("cookie", &res.cookie("modhost_session").unwrap())]).await;
+        let page = s.get_with("/account/", &[("cookie", &res.cookie("strata_mod_host_session").unwrap())]).await;
         assert_eq!(page.status, 200);
         assert!(page.text().contains("waiting for an admin"), "{}", page.text());
 
@@ -190,7 +190,7 @@ mod tests {
         assert_eq!(res.status, 303);
         let identity = s.state.db.identity(&format!("steam:{STEAM_ID}")).unwrap().unwrap();
         assert_eq!(s.state.db.user(identity.user_id).unwrap().unwrap().state, UserState::Active);
-        let admin = s.get_with("/admin/", &[("cookie", &res.cookie("modhost_session").unwrap())]).await;
+        let admin = s.get_with("/admin/", &[("cookie", &res.cookie("strata_mod_host_session").unwrap())]).await;
         assert_eq!(admin.status, 200);
     }
 
@@ -210,12 +210,12 @@ mod tests {
             params.iter_mut().find(|(k, _)| k == key).unwrap().1 = value.into();
             let res = come_back(&s, &cookie, &params).await;
             assert_eq!(res.status, 400, "{key}");
-            assert!(res.cookie("modhost_session").is_none(), "{key}");
+            assert!(res.cookie("strata_mod_host_session").is_none(), "{key}");
         }
 
         // The callback must come back to the browser that started it.
         let (state, _) = begin(&s, "").await;
-        assert_eq!(come_back(&s, "modhost_auth=someone-else", &answer(&mock, &state)).await.status, 400);
+        assert_eq!(come_back(&s, "strata_mod_host_auth=someone-else", &answer(&mock, &state)).await.status, 400);
         assert_eq!(come_back(&s, "", &answer(&mock, &state)).await.status, 400);
 
         mock.steam_valid.store(false, Ordering::SeqCst);
@@ -255,9 +255,9 @@ mod tests {
             format!("https://mods.example/auth/steam/callback?state={state}");
         let res = come_back(&s, &cookie, &params).await;
         assert_eq!(res.status, 303, "{}", res.text());
-        assert!(res.set_cookie("modhost_session").unwrap().contains("; Secure"));
+        assert!(res.set_cookie("strata_mod_host_session").unwrap().contains("; Secure"));
 
-        let session = res.cookie("modhost_session").unwrap();
+        let session = res.cookie("strata_mod_host_session").unwrap();
         let account = s.get_with("/account/", &[("cookie", &session)]).await;
         let csrf = account.text().split("name=\"csrf\" value=\"").nth(1).unwrap()[..64].to_string();
         let signout = s
@@ -271,7 +271,7 @@ mod tests {
             )
             .await;
         assert_eq!(signout.status, 303);
-        assert!(signout.set_cookie("modhost_session").unwrap().contains("Max-Age=0"));
+        assert!(signout.set_cookie("strata_mod_host_session").unwrap().contains("Max-Age=0"));
         let after = s.get_with("/account/", &[("cookie", &session)]).await;
         assert_eq!(after.status, 303, "the old cookie no longer signs in");
     }

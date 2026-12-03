@@ -79,14 +79,31 @@ header.site {
   border-bottom: 1px solid var(--line);
 }
 header.site a { color: var(--text); }
-header.site .brand { font-size: 1.2em; font-weight: 800; letter-spacing: -0.01em; }
+header.site .brand { display: inline-flex; align-items: center; gap: 11px; font-size: 1.3em; font-weight: 800; letter-spacing: -0.02em; }
+header.site .brand:hover { text-decoration: none; }
+.brand-mark {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  color: var(--accent-text);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 70%, #fff), var(--accent) 55%, color-mix(in srgb, var(--accent) 80%, #000));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 50%, transparent), 0 4px 14px color-mix(in srgb, var(--accent) 30%, transparent);
+  transition: transform 0.18s ease;
+}
+.brand-mark svg.i { width: 20px; height: 20px; }
+.brand:hover .brand-mark { transform: rotate(-8deg) scale(1.05); }
+.brand-name {
+  background: linear-gradient(90deg, var(--text) 35%, var(--accent));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
 nav.user { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; }
 header.site button.link { color: var(--text); }
 
 main { max-width: 1240px; margin: 0 auto; padding: 24px; }
-
-footer.site { max-width: 1240px; margin: 0 auto; padding: 8px 24px 28px; font-size: 0.9em; }
-footer.site a { color: var(--muted); }
 
 input, select, button {
   font: inherit;
@@ -202,9 +219,7 @@ dl.source dd { margin: 0; }
   color: #fff;
 }
 
-.intro { padding: 40px 36px; margin: 8px 0 36px; }
-.intro h1 { font-size: 2.4em; margin: 0 0 6px; letter-spacing: -0.02em; }
-.intro .lede { margin: 0 0 22px; color: #bcc4d0; font-size: 1.12em; }
+.intro { padding: 26px 30px; margin: 8px 0 34px; }
 
 h2.section-head { margin: 0 0 16px; font-size: 1.35em; }
 
@@ -417,9 +432,8 @@ th { color: var(--muted); font-weight: 600; font-size: 0.9em; }
 
 @media (max-width: 600px) {
   main { padding: 14px; }
-  footer.site { padding: 8px 14px 14px; }
-  .intro { padding: 26px 20px; }
-  .intro h1, .hero h1 { font-size: 1.8em; }
+  .intro { padding: 20px; }
+  .hero h1 { font-size: 1.8em; }
   .hero-body { padding: 20px; }
   .hero-cover { display: none; }
   .games { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 20px 14px; }
@@ -431,5 +445,5 @@ th { color: var(--muted); font-weight: 600; font-size: 0.9em; }
   * { transition: none !important; }
   .game:hover .cover, .game:focus-within .cover, .pkg-card:hover, .pkg-card:focus-within,
   ul.modpacks li:hover, ul.modpacks li:focus-within { transform: none; }
-  .game:hover .cover img { transform: none; }
+  .game:hover .cover img, .brand:hover .brand-mark { transform: none; }
 }

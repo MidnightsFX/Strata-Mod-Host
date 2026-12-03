@@ -10,16 +10,17 @@ FROM debian:bookworm-slim
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
-RUN useradd --system --uid 10001 modhost \
+RUN useradd --system --uid 10001 strata-mod-host \
     && mkdir -p /packages /data /config \
-    && chown modhost /packages /data
-COPY --from=build /src/target/release/modhost /usr/local/bin/modhost
-USER modhost
-# modhost reads ./modhost.yaml when it exists, so a config mounted at /config/modhost.yaml is used.
+    && chown strata-mod-host /packages /data
+COPY --from=build /src/target/release/strata-mod-host /usr/local/bin/strata-mod-host
+USER strata-mod-host
+# Strata Mod Host reads ./strata-mod-host.yaml when it exists, so a config mounted at
+# /config/strata-mod-host.yaml is used.
 WORKDIR /config
-ENV MODHOST_BIND_ADDRESS=0.0.0.0 \
-    MODHOST_PACKAGES_DIR=/packages \
-    MODHOST_DATA_DIR=/data
+ENV STRATA_MOD_HOST_BIND_ADDRESS=0.0.0.0 \
+    STRATA_MOD_HOST_PACKAGES_DIR=/packages \
+    STRATA_MOD_HOST_DATA_DIR=/data
 VOLUME ["/packages", "/data"]
 EXPOSE 8080
-ENTRYPOINT ["modhost"]
+ENTRYPOINT ["strata-mod-host"]

@@ -51,8 +51,12 @@ fn layout(state: &AppState, viewer: Option<&Viewer>, title: &str, body: Markup) 
                 }
                 body {
                     header.site {
-                        a.brand href=(state.urls.home()) { (state.config.site_name) }
+                        a.brand href=(state.urls.home()) {
+                            span.brand-mark { (icon(Icon::Package)) }
+                            span.brand-name { (state.config.site_name) }
+                        }
                         nav.user {
+                            (docs_link(state, "", "API documentation"))
                             @if let Some(v) = viewer {
                                 @if v.active() { a href=(path("/upload/")) { "Upload" } }
                                 @if v.is_admin { a href=(path("/admin/")) { "Admin" } }
@@ -67,9 +71,6 @@ fn layout(state: &AppState, viewer: Option<&Viewer>, title: &str, body: Markup) 
                         }
                     }
                     main { (body) }
-                    @if !state.config.docs_url.is_empty() {
-                        footer.site { (docs_link(state, "", "API documentation")) }
-                    }
                 }
             }
         }
@@ -196,14 +197,7 @@ async fn home(State(state): State<Arc<AppState>>, MaybeViewer(viewer): MaybeView
     let strata_community = index.communities.iter().map(|c| c.id.as_str()).find(|c| strata::supports(c));
     let body = html! {
         section.intro {
-            h1 { (state.config.site_name) }
-            p.lede {
-                @match index.communities.as_slice() {
-                    [] => "Mods, ready to install with your mod manager.",
-                    [one] => { "Mods for " (one.name) ", ready to install with your mod manager." },
-                    all => { "Mods for " (all.len()) " games, ready to install with your mod manager." },
-                }
-            }
+            h1.sr { (state.config.site_name) }
             (strata::buttons(&state, strata_community))
         }
         h2.section-head { "Communities" }
@@ -665,7 +659,7 @@ mod tests {
         )
         .await;
         let home = off.get("/").await.text();
-        assert!(!home.contains("API documentation") && !home.contains("<footer"));
+        assert!(!home.contains("API documentation"));
         assert!(!off.get("/c/valheim/").await.text().contains(">docs</a>"));
     }
 

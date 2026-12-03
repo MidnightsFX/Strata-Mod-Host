@@ -43,7 +43,7 @@ impl Default for Config {
             rescan_interval_secs: 30,
             listing_chunk_size: 1000,
             max_upload_mb: 512,
-            site_name: "Mod Host".into(),
+            site_name: "Strata Mod Host".into(),
             docs_url: DOCS_URL.into(),
             signups: Signups::default(),
             admins: Vec::new(),
@@ -179,16 +179,18 @@ impl Publisher {
 }
 
 impl Config {
-    /// Reads `path` (or `./modhost.yaml` when it exists), then applies `MODHOST_*` overrides.
+    /// Reads `path` (or `./strata-mod-host.yaml` when it exists), then applies `STRATA_MOD_HOST_*` overrides.
     pub fn load(path: Option<&Path>) -> Result<Config, String> {
         let mut config = match path {
             Some(path) => Self::read(path)?,
-            None if Path::new("modhost.yaml").exists() => Self::read(Path::new("modhost.yaml"))?,
-            // Earlier versions read modhost.toml. Starting on defaults would quietly drop its communities and tokens.
-            None if Path::new("modhost.toml").exists() => {
-                return Err("modhost.toml is no longer read: move its settings to modhost.yaml".into());
+            None if Path::new("strata-mod-host.yaml").exists() => Self::read(Path::new("strata-mod-host.yaml"))?,
+            None => {
+                // Earlier builds read these. Starting on defaults would quietly drop their communities and tokens.
+                if let Some(old) = ["modhost.yaml", "modhost.toml"].into_iter().find(|f| Path::new(f).exists()) {
+                    return Err(format!("{old} is no longer read: move its settings to strata-mod-host.yaml"));
+                }
+                Config::default()
             }
-            None => Config::default(),
         };
         config.apply_env()?;
         config.finish()?;
@@ -202,32 +204,32 @@ impl Config {
 
     fn apply_env(&mut self) -> Result<(), String> {
         let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
-        if let Some(v) = var("MODHOST_BIND_ADDRESS") {
+        if let Some(v) = var("STRATA_MOD_HOST_BIND_ADDRESS") {
             self.bind_address = v;
         }
-        if let Some(v) = var("MODHOST_PORT") {
-            self.port = v.parse().map_err(|_| format!("MODHOST_PORT is not a port number: {v}"))?;
+        if let Some(v) = var("STRATA_MOD_HOST_PORT") {
+            self.port = v.parse().map_err(|_| format!("STRATA_MOD_HOST_PORT is not a port number: {v}"))?;
         }
-        if let Some(v) = var("MODHOST_PUBLIC_URL") {
+        if let Some(v) = var("STRATA_MOD_HOST_PUBLIC_URL") {
             self.public_url = v;
         }
-        if let Some(v) = var("MODHOST_PACKAGES_DIR") {
+        if let Some(v) = var("STRATA_MOD_HOST_PACKAGES_DIR") {
             self.packages_dir = v.into();
         }
-        if let Some(v) = var("MODHOST_DATA_DIR") {
+        if let Some(v) = var("STRATA_MOD_HOST_DATA_DIR") {
             self.data_dir = v.into();
         }
         // Secrets, so a container can keep them out of the mounted config file. They fill in sections the config has.
-        if let (Some(v), Some(steam)) = (var("MODHOST_STEAM_API_KEY"), self.auth.steam.as_mut()) {
+        if let (Some(v), Some(steam)) = (var("STRATA_MOD_HOST_STEAM_API_KEY"), self.auth.steam.as_mut()) {
             steam.api_key = v;
         }
-        if let (Some(v), Some(app)) = (var("MODHOST_DISCORD_CLIENT_SECRET"), self.auth.discord.as_mut()) {
+        if let (Some(v), Some(app)) = (var("STRATA_MOD_HOST_DISCORD_CLIENT_SECRET"), self.auth.discord.as_mut()) {
             app.client_secret = v;
         }
-        if let (Some(v), Some(app)) = (var("MODHOST_GITHUB_CLIENT_SECRET"), self.auth.github.as_mut()) {
+        if let (Some(v), Some(app)) = (var("STRATA_MOD_HOST_GITHUB_CLIENT_SECRET"), self.auth.github.as_mut()) {
             app.client_secret = v;
         }
-        if let (Some(v), Some(email)) = (var("MODHOST_SMTP_URL"), self.email.as_mut()) {
+        if let (Some(v), Some(email)) = (var("STRATA_MOD_HOST_SMTP_URL"), self.email.as_mut()) {
             email.smtp_url = v;
         }
         Ok(())
@@ -382,7 +384,11 @@ mod tests {
 
     #[test]
     fn example_configs_load() {
-        for file in ["modhost.example.yaml", "examples/compose/modhost.yaml", "examples/home-server/modhost.yaml"] {
+        for file in [
+            "strata-mod-host.example.yaml",
+            "examples/compose/strata-mod-host.yaml",
+            "examples/home-server/strata-mod-host.yaml",
+        ] {
             let text = std::fs::read_to_string(file).unwrap();
             check(&text).unwrap_or_else(|e| panic!("{file}: {e}"));
         }

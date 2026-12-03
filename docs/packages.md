@@ -14,7 +14,7 @@ packages/
 
 Every folder is a community, with or without an entry in the config. An entry under `communities` adds a display
 name, links, a category list, a `default_owner` and a `steam_app_id` for the game's art (see
-[modhost.example.yaml](../modhost.example.yaml) and [Game art](configuration.md#game-art)).
+[strata-mod-host.example.yaml](../strata-mod-host.example.yaml) and [Game art](configuration.md#game-art)).
 
 ## Package zips
 

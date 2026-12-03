@@ -4,7 +4,7 @@
 
 The home page and the Valheim community page start with two buttons:
 
-- **Add to Strata** opens `strata://add-source?url={public_url}&community=valheim&name={site_name}`. Strata asks once,
+- **Add to Strata Modmanager** opens `strata://add-source?url={public_url}&community=valheim&name={site_name}`. Strata asks once,
   then adds the server to its Valheim mod sources, or says it has it already. Strata takes mods from servers only for
   Valheim so far, so other communities don't show this button.
 - **Download Strata Modmanager** links straight to the Windows installer of Strata's latest GitHub release. Without a

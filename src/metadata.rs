@@ -79,7 +79,8 @@ pub fn to_yaml(metadata: &Metadata) -> String {
 /// Rewrites the file; the server only does this for publishes and package-page actions.
 pub fn save(path: &Path, metadata: &Metadata) -> std::io::Result<()> {
     let text = format!(
-        "# Rewritten by modhost when a publish or a package page changes package metadata; comments here are not kept.\n{}",
+        "# Rewritten by Strata Mod Host when a publish or a package page changes package metadata; comments here are not \
+         kept.\n{}",
         to_yaml(metadata)
     );
     crate::server::write_atomic(path, text.as_bytes())

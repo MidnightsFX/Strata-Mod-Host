@@ -3,7 +3,7 @@
 /packages
 /data
 # The real config can hold publish tokens.
-/modhost.yaml
+/strata-mod-host.yaml
 /examples/compose/packages/*/*.zip
 /examples/compose/.env
 /examples/home-server/.env

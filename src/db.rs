@@ -1,4 +1,4 @@
-//! The accounts store (`<data_dir>/modhost.db`): users, their sign-in identities, sessions, API tokens,
+//! The accounts store (`<data_dir>/strata-mod-host.db`): users, their sign-in identities, sessions, API tokens,
 //! teams, invites, email links and the upload log. Secrets handed to people are stored as sha256 hashes.
 
 use std::path::Path;
@@ -406,7 +406,7 @@ impl Db {
             .map_err(fail)?;
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(fail)?;
         if version > MIGRATIONS.len() as i64 {
-            return Err(format!("{} was written by a newer modhost (schema {version})", path.display()));
+            return Err(format!("{} was written by a newer Strata Mod Host (schema {version})", path.display()));
         }
         for (done, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
             conn.execute_batch(&format!("BEGIN; {sql} PRAGMA user_version = {}; COMMIT;", done + 1)).map_err(fail)?;
@@ -981,7 +981,7 @@ mod tests {
 
     fn db() -> (tempfile::TempDir, Db) {
         let dir = tempfile::tempdir().unwrap();
-        let db = Db::open(&dir.path().join("modhost.db")).unwrap();
+        let db = Db::open(&dir.path().join("strata-mod-host.db")).unwrap();
         (dir, db)
     }
 
@@ -999,7 +999,7 @@ mod tests {
     #[test]
     fn opens_twice_and_keeps_data() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("modhost.db");
+        let path = dir.path().join("strata-mod-host.db");
         let id = Db::open(&path).unwrap().create_account(&account("alice", "steam:1")).unwrap().id;
         let again = Db::open(&path).unwrap();
         assert_eq!(again.user(id).unwrap().unwrap().username, "alice");
@@ -1008,7 +1008,7 @@ mod tests {
     #[test]
     fn upgrades_a_schema_1_database() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("modhost.db");
+        let path = dir.path().join("strata-mod-host.db");
         {
             let conn = Connection::open(&path).unwrap();
             conn.execute_batch(&format!("{SCHEMA} PRAGMA user_version = 1;")).unwrap();
@@ -1024,7 +1024,7 @@ mod tests {
 
         Connection::open(&path).unwrap().execute_batch("PRAGMA user_version = 3;").unwrap();
         let err = Db::open(&path).err().unwrap();
-        assert!(err.contains("newer modhost (schema 3)"), "{err}");
+        assert!(err.contains("newer Strata Mod Host (schema 3)"), "{err}");
     }
 
     #[test]

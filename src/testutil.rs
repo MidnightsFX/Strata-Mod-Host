@@ -112,7 +112,7 @@ pub fn accounts_on(config: &mut Config) {
         password: Some(PasswordAuth { enabled: true }),
         ..AuthConfig::default()
     };
-    config.email = Some(EmailConfig { smtp_url: String::new(), from: "Mod Host <mods@modhost.test>".into() });
+    config.email = Some(EmailConfig { smtp_url: String::new(), from: "Strata Mod Host <mods@modhost.test>".into() });
 }
 
 /// Stands in for Steam, Discord and GitHub on a local port. Steam answers `is_valid:<steam_valid>`;
@@ -198,7 +198,7 @@ impl MockProviders {
 
 /// A multipart form body, fields in order, and its content type.
 pub fn multipart(fields: &[(&str, &str)], file: Option<(&str, &[u8])>) -> (String, Vec<u8>) {
-    let boundary = "modhost-test-boundary";
+    let boundary = "strata-mod-host-test-boundary";
     let mut body = Vec::new();
     for (name, value) in fields {
         body.extend(

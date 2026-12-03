@@ -35,15 +35,16 @@ use crate::config::Config;
 use crate::server::AppState;
 
 const USAGE: &str = "\
-modhost: a self-hosted mod source with a package listing for mod managers
+strata-mod-host: a self-hosted mod source with a package listing for mod managers
 
-Usage: modhost [--config <path>]
+Usage: strata-mod-host [--config <path>]
 
-The config file defaults to ./modhost.yaml when it exists (or MODHOST_CONFIG).
-MODHOST_BIND_ADDRESS, MODHOST_PORT, MODHOST_PUBLIC_URL, MODHOST_PACKAGES_DIR and
-MODHOST_DATA_DIR override the matching settings. MODHOST_STEAM_API_KEY,
-MODHOST_DISCORD_CLIENT_SECRET, MODHOST_GITHUB_CLIENT_SECRET and MODHOST_SMTP_URL fill in
-secrets for sections the config file has.";
+The config file defaults to ./strata-mod-host.yaml when it exists (or STRATA_MOD_HOST_CONFIG).
+STRATA_MOD_HOST_BIND_ADDRESS, STRATA_MOD_HOST_PORT, STRATA_MOD_HOST_PUBLIC_URL,
+STRATA_MOD_HOST_PACKAGES_DIR and STRATA_MOD_HOST_DATA_DIR override the matching settings.
+STRATA_MOD_HOST_STEAM_API_KEY, STRATA_MOD_HOST_DISCORD_CLIENT_SECRET,
+STRATA_MOD_HOST_GITHUB_CLIENT_SECRET and STRATA_MOD_HOST_SMTP_URL fill in secrets for sections
+the config file has.";
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -118,7 +119,7 @@ async fn shutdown_signal() {
 /// The config path to use, or the exit code when the arguments only asked for help or were wrong.
 fn parse_args() -> Result<Option<PathBuf>, ExitCode> {
     let mut args = std::env::args().skip(1);
-    let mut config = std::env::var_os("MODHOST_CONFIG").map(PathBuf::from);
+    let mut config = std::env::var_os("STRATA_MOD_HOST_CONFIG").map(PathBuf::from);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--config" | "-c" => match args.next() {
@@ -133,7 +134,7 @@ fn parse_args() -> Result<Option<PathBuf>, ExitCode> {
                 return Err(ExitCode::SUCCESS);
             }
             "--version" | "-V" => {
-                println!("modhost {}", env!("CARGO_PKG_VERSION"));
+                println!("strata-mod-host {}", env!("CARGO_PKG_VERSION"));
                 return Err(ExitCode::SUCCESS);
             }
             other => {

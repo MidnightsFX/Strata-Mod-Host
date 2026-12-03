@@ -416,7 +416,7 @@ mod tests {
             "a mod on this server links to it"
         );
         assert!(page.contains("https://thunderstore.io/c/valheim/p/A/B/"));
-        assert!(page.contains("Mod Host (this server)") || page.contains("(this server)"));
+        assert!(page.contains("Strata Mod Host (this server)"));
         assert!(page.contains("Updated A-B 1 → 2"), "{page}");
         assert!(page.contains("Removed Better UI"));
         assert!(page.contains("Changed settings in BepInEx/config/a.cfg"));

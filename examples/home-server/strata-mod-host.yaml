@@ -1,14 +1,14 @@
-# modhost's settings for the deployment. compose.yaml sets public_url from MODHOST_DOMAIN, and the
+# Strata Mod Host's settings for the deployment. compose.yaml sets public_url from STRATA_MOD_HOST_DOMAIN, and the
 # image sets the bind address and the /packages and /data folders.
-# modhost.example.yaml at the repository root lists every setting.
+# strata-mod-host.example.yaml at the repository root lists every setting.
 
-site_name: Mod Host
+site_name: Strata Mod Host
 
 # Caddy is in front, so sign-in limits use the visitor's address it passes on.
 behind_proxy: true
 
 # Cloudflare's proxy refuses request bodies over 100 MB on the free plan. A larger upload would
-# get Cloudflare's error page instead of modhost's answer.
+# get Cloudflare's error page instead of Strata Mod Host's answer.
 max_upload_mb: 100
 
 # Sign-in and uploads by users: list yourself as an admin and turn on a sign-in method at the end.
@@ -33,4 +33,4 @@ strata:
 #     client_id: ""                   # callback: https://mods.example.com/auth/github/callback
 #   password:                         # needs email
 # email:
-#   from: Mod Host <mods@example.com>
+#   from: Strata Mod Host <mods@example.com>

@@ -294,7 +294,7 @@ pub async fn receive(mut source: impl Chunks, dir: &Path, limit: u64) -> Result<
 
 fn temp_in(dir: &Path) -> std::io::Result<NamedTempFile> {
     // A leading dot and no .zip extension keep the scanner away from half-written files.
-    tempfile::Builder::new().prefix(".modhost-").suffix(".tmp").tempfile_in(dir)
+    tempfile::Builder::new().prefix(".strata-mod-host-").suffix(".tmp").tempfile_in(dir)
 }
 
 struct Staged {

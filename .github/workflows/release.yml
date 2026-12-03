@@ -61,7 +61,7 @@ jobs:
             echo "CHANGELOG_END"
           } >> "$GITHUB_OUTPUT"
           {
-            echo "## ModHost $version"
+            echo "## Strata Mod Host $version"
             echo
             echo "$notes"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -96,9 +96,9 @@ jobs:
         run: |
           mkdir dist
           cargo deb --no-build --target "$TARGET" --output dist/
-          dir="modhost-$VERSION-linux-x64"
+          dir="strata-mod-host-$VERSION-linux-x64"
           mkdir "$dir"
-          cp "target/$TARGET/release/modhost" modhost.example.yaml "$dir/"
+          cp "target/$TARGET/release/strata-mod-host" strata-mod-host.example.yaml "$dir/"
           tar -czf "dist/$dir.tar.gz" "$dir"
       - uses: actions/upload-artifact@v7
         with:
@@ -132,13 +132,13 @@ jobs:
             choco install innosetup --no-progress -y
             $iscc = Find-Iscc
           }
-          & $iscc "/DAppVersion=$env:VERSION" packaging\windows\modhost.iss
+          & $iscc "/DAppVersion=$env:VERSION" packaging\windows\strata-mod-host.iss
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Zip
         run: |
-          $dir = "modhost-$env:VERSION-windows-x64"
+          $dir = "strata-mod-host-$env:VERSION-windows-x64"
           New-Item -ItemType Directory $dir | Out-Null
-          Copy-Item target\release\modhost.exe, modhost.example.yaml $dir
+          Copy-Item target\release\strata-mod-host.exe, strata-mod-host.example.yaml $dir
           Compress-Archive $dir "dist\$dir.zip"
       - uses: actions/upload-artifact@v7
         with:
@@ -205,4 +205,4 @@ jobs:
           prerelease=()
           if [[ "$VERSION" == *-* ]]; then prerelease=(--prerelease); fi
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "ModHost $VERSION" --notes "$NOTES" "${prerelease[@]}" -- *
+            --title "Strata Mod Host $VERSION" --notes "$NOTES" "${prerelease[@]}" -- *

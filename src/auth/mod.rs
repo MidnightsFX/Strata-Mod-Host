@@ -27,8 +27,8 @@ use crate::index::sha256_hex;
 use crate::pages;
 use crate::server::AppState;
 
-pub const SESSION_COOKIE: &str = "modhost_session";
-const AUTH_COOKIE: &str = "modhost_auth";
+pub const SESSION_COOKIE: &str = "strata_mod_host_session";
+const AUTH_COOKIE: &str = "strata_mod_host_auth";
 const SESSION_DAYS: i64 = 30;
 const AUTH_START_SECS: i64 = 600;
 const RATE_WINDOW_SECS: i64 = 15 * 60;

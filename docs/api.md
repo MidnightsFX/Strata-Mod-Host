@@ -1,6 +1,6 @@
-# Steam ModHost API
+# Strata Mod Host API
 
-A ModHost server has two APIs:
+A Strata Mod Host server has two APIs:
 
 - **The mod manager listing (v1)** at `/c/{community}/api/v1/`. Strata, r2modman and other mod managers install
   from it.
@@ -290,11 +290,11 @@ metadata. The zip is the request body itself, not a form upload:
 ```sh
 # One package. The owner comes from ?owner=, or from the token when it publishes for a single owner.
 curl -X POST "https://mods.example.com/api/v2/communities/valheim/packages?owner=MyTeam" \
-  -H "Authorization: Bearer $MODHOST_TOKEN" --data-binary @MyMod.zip
+  -H "Authorization: Bearer $STRATA_MOD_HOST_TOKEN" --data-binary @MyMod.zip
 
 # A bundle: a zip of package zips, plus an optional packages.json (or packages.yaml).
 curl -X POST https://mods.example.com/api/v2/communities/valheim/packages \
-  -H "Authorization: Bearer $MODHOST_TOKEN" --data-binary @bundle.zip
+  -H "Authorization: Bearer $STRATA_MOD_HOST_TOKEN" --data-binary @bundle.zip
 ```
 
 - A publish is all or nothing: either every package and the metadata are written, or nothing is.
@@ -322,7 +322,7 @@ A token Strata gets by [signing in](#signing-strata-in) may only push modpacks; 
 token exactly as a publish does, and changes nothing on the server: asking does not count as using the token.
 
 ```sh
-curl https://mods.example.com/api/v2/current-user -H "Authorization: Bearer $MODHOST_TOKEN"
+curl https://mods.example.com/api/v2/current-user -H "Authorization: Bearer $STRATA_MOD_HOST_TOKEN"
 ```
 
 ```json
@@ -519,7 +519,7 @@ Owner and name match without regard to case.
 
 ```sh
 curl -X POST https://mods.example.com/api/v2/communities/valheim/modpacks/MyTeam/CozyBuilds/revisions \
-  -H "Authorization: Bearer $MODHOST_TOKEN" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $STRATA_MOD_HOST_TOKEN" -H "Content-Type: application/json" \
   -d '{"base_revision": 6, "definition": {...}, "changelog": "Adds Plant Everything", "description": "Building, without the grind"}'
 ```
 

@@ -5,10 +5,10 @@
 Needs [Rust](https://rustup.rs).
 
 ```sh
-cargo build --release          # target/release/modhost
-cargo test                     # offline; Steam, Discord, GitHub and mail are replaced by local stand-ins
+cargo build --release              # target/release/strata-mod-host
+cargo test                         # offline; Steam, Discord, GitHub and mail are replaced by local stand-ins
 cargo clippy --all-targets
-docker build -t modhost .      # the Docker image
+docker build -t strata-mod-host .  # the Docker image
 ```
 
 ## Releases
@@ -17,12 +17,12 @@ docker build -t modhost .      # the Docker image
 
 | File | What it is |
 | --- | --- |
-| `modhost-<version>-windows-x64-setup.exe` | the Windows installer ([packaging/windows/modhost.iss](../packaging/windows/modhost.iss)): installs for the current user into `%LOCALAPPDATA%\Programs\ModHost`, with Start menu entries for the server and its folder |
-| `modhost-<version>-windows-x64.zip` | the Windows exe and example config, to run without installing |
-| `modhost_<version>_amd64.deb` | the Debian and Ubuntu package: `/usr/bin/modhost`, and the example config in `/usr/share/doc/modhost/` (set in `Cargo.toml` under `package.metadata.deb`) |
-| `modhost-<version>-linux-x64.tar.gz` | a static Linux binary and example config, for any distribution |
+| `strata-mod-host-<version>-windows-x64-setup.exe` | the Windows installer ([packaging/windows/strata-mod-host.iss](../packaging/windows/strata-mod-host.iss)): installs for the current user into `%LOCALAPPDATA%\Programs\Strata Mod Host`, with Start menu entries for the server and its folder |
+| `strata-mod-host-<version>-windows-x64.zip` | the Windows exe and example config, to run without installing |
+| `strata-mod-host_<version>_amd64.deb` | the Debian and Ubuntu package: `/usr/bin/strata-mod-host`, and the example config in `/usr/share/doc/strata-mod-host/` (set in `Cargo.toml` under `package.metadata.deb`) |
+| `strata-mod-host-<version>-linux-x64.tar.gz` | a static Linux binary and example config, for any distribution |
 | `sha256sums.txt` | checksums of the files above |
-| `ghcr.io/midnightsfx/privatemodhost` | the Docker image, tagged `latest`, `<version>` and `<major>.<minor>` |
+| `ghcr.io/midnightsfx/strata-mod-host` | the Docker image, tagged `latest`, `<version>` and `<major>.<minor>` |
 
 To publish a release:
 

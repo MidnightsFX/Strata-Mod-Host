@@ -1,8 +1,8 @@
 # Settings for the compose example. The image already sets the bind address and the /packages and
 # /data folders, and compose.yaml sets public_url, so they are left out here.
-# modhost.example.yaml at the repository root lists every setting.
+# strata-mod-host.example.yaml at the repository root lists every setting.
 
-site_name: Mod Host
+site_name: Strata Mod Host
 
 # Sign-in and uploads by users: list yourself as an admin and turn on a sign-in method at the end.
 # signups: approval                   # or invite
@@ -38,7 +38,7 @@ communities:
 #     client_id: ""                   # callback: http://localhost:8080/auth/github/callback
 #   password:                         # needs email
 # email:
-#   from: Mod Host <mods@example.com>
+#   from: Strata Mod Host <mods@example.com>
 
 # The Strata download button's GitHub repository, checked hourly. Without it the button shows a placeholder page.
 # strata:

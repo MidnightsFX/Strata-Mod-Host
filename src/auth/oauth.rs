@@ -143,7 +143,7 @@ mod tests {
             location.contains(&format!("redirect_uri=http%3A%2F%2Fmodhost.test%2Fauth%2F{provider}%2Fcallback")),
             "{location}"
         );
-        let cookie = res.cookie("modhost_auth").unwrap();
+        let cookie = res.cookie("strata_mod_host_auth").unwrap();
         (cookie.split_once('=').unwrap().1.to_string(), cookie)
     }
 
@@ -157,7 +157,7 @@ mod tests {
         let (state, cookie) = begin(&s, "discord", "", None).await;
         let res = come_back(&s, "discord", &cookie, &state, "good").await;
         assert_eq!(res.status, 303, "{}", res.text());
-        assert!(res.cookie("modhost_session").is_some());
+        assert!(res.cookie("strata_mod_host_session").is_some());
         let identity = s.state.db.identity(&format!("discord:{DISCORD_ID}")).unwrap().unwrap();
         assert_eq!(identity.display, "Nelly");
         let user = s.state.db.user(identity.user_id).unwrap().unwrap();

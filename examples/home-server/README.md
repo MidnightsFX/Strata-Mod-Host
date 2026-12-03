@@ -1,17 +1,17 @@
-# Running modhost from a home server
+# Running Strata Mod Host from a home server
 
-This folder runs modhost on the internet from a server on a home network, where the public
+This folder runs Strata Mod Host on the internet from a server on a home network, where the public
 address can change and the domain's DNS is on Cloudflare. Three containers:
 
-- **modhost**, the latest release image. It publishes no port. Only Caddy reaches it.
-- **caddy** answers on ports 80 and 443 and passes requests on to modhost. It gets a Let's Encrypt
-  certificate for `MODHOST_DOMAIN` and renews it by itself. It proves it owns the name with a DNS
+- **strata-mod-host**, the latest release image. It publishes no port. Only Caddy reaches it.
+- **caddy** answers on ports 80 and 443 and passes requests on to strata-mod-host. It gets a Let's Encrypt
+  certificate for `STRATA_MOD_HOST_DOMAIN` and renews it by itself. It proves it owns the name with a DNS
   record set through the Cloudflare API, so this works while Cloudflare proxies the name, and
   needs no open port to do so.
 - **ddns** ([favonia/cloudflare-ddns](https://github.com/favonia/cloudflare-ddns)) checks the
   network's public IPv4 address every 5 minutes and points the A records of `DDNS_DOMAINS` at it.
   It changes only the address, so each record keeps its proxy setting and TTL. A name with no
-  record gets a new one, proxied for `MODHOST_DOMAIN` and DNS-only for the rest. AAAA records are
+  record gets a new one, proxied for `STRATA_MOD_HOST_DOMAIN` and DNS-only for the rest. AAAA records are
   left alone.
 
 ## Once, in Cloudflare
@@ -38,15 +38,15 @@ HTTPS. Forwarding UDP 443 as well lets browsers that connect directly use HTTP/3
 It needs Docker with the compose plugin.
 
 ```sh
-git clone <this repository> steam-modhost
-cd steam-modhost/examples/home-server
+git clone https://github.com/MidnightsFX/Strata-Mod-Host
+cd Strata-Mod-Host/examples/home-server
 cp .env.example .env                  # then fill in your names and CLOUDFLARE_API_TOKEN
 mkdir -p packages/valheim
-sudo chown -R 10001 packages          # the modhost container's user publishes into it
+sudo chown -R 10001 packages          # the strata-mod-host container's user publishes into it
 docker compose up -d --build
 ```
 
-In `modhost.yaml`, set the sign-in callback addresses to your name when you turn sign-in on.
+In `strata-mod-host.yaml`, set the sign-in callback addresses to your name when you turn sign-in on.
 
 To check that it is working:
 
@@ -56,17 +56,17 @@ docker compose logs caddy | grep "certificate obtained"
 curl -I https://mods.example.com/
 ```
 
-To update modhost later: `docker compose pull modhost`, then `docker compose up -d`.
+To update Strata Mod Host later: `docker compose pull strata-mod-host`, then `docker compose up -d`.
 
 ## Notes
 
-- Cloudflare's proxy refuses uploads over 100 MB on the free plan, so `modhost.yaml` sets
+- Cloudflare's proxy refuses uploads over 100 MB on the free plan, so `strata-mod-host.yaml` sets
   `max_upload_mb: 100`. For larger uploads, switch the site's name to DNS only and raise the
   setting. That makes the home address public, if a DNS-only name hasn't already.
 - A DNS-only name resolves to the public address, so devices on the home network reach it only if
   the router supports NAT loopback.
-- Caddy holds ports 80 and 443 on the server. modhost publishes no port, so it doesn't clash with
-  anything else on the server that uses 8080.
-- Through Cloudflare, Caddy hands modhost the visitor's address from `CF-Connecting-IP`, and only
-  when the request came from one of Cloudflare's address ranges. With `behind_proxy: true`,
-  modhost's sign-in limits count per visitor rather than per Cloudflare server.
+- Caddy holds ports 80 and 443 on the server. The strata-mod-host container publishes no port, so it
+  doesn't clash with anything else on the server that uses 8080.
+- Through Cloudflare, Caddy hands Strata Mod Host the visitor's address from `CF-Connecting-IP`, and
+  only when the request came from one of Cloudflare's address ranges. With `behind_proxy: true`,
+  Strata Mod Host's sign-in limits count per visitor rather than per Cloudflare server.

@@ -1,25 +1,27 @@
-# Steam ModHost
+# Strata Mod Host
 
-![ModHost's home page with three game communities](docs/images/landing-page.png)
+![Strata Mod Host's home page with three game communities](docs/images/landing-page.png)
 
-A self-hosted mod source for Steam games. Drop mod package zips into a folder per game and ModHost serves them to mod
-managers such as Strata and r2modman, with a browsable site, an API, modpacks, and optional sign-in, teams and uploads.
-One binary for Windows and Linux, or a Docker image.
+A self-hosted mod source for Steam games. Drop mod package zips into a folder per game and Strata Mod Host serves
+them to mod managers such as Strata and r2modman, with a browsable site, an API, modpacks, and optional sign-in, teams
+and uploads. One binary for Windows and Linux, or a Docker image.
 
 ## Install
 
 ### Manually
 
 Download the installer for your system from the
-[latest release](https://github.com/MidnightsFX/PrivateModHost/releases/latest):
+[latest release](https://github.com/MidnightsFX/Strata-Mod-Host/releases/latest):
 
-- **Windows:** run `modhost-<version>-windows-x64-setup.exe`, then start **ModHost** from the Start menu.
-- **Debian or Ubuntu:** `sudo apt install ./modhost_<version>_amd64.deb`, then run `modhost`.
-- **Other Linux:** extract `modhost-<version>-linux-x64.tar.gz` and run `./modhost`.
+- **Windows:** run `strata-mod-host-<version>-windows-x64-setup.exe`, then start **Strata Mod Host** from the Start
+  menu.
+- **Debian or Ubuntu:** `sudo apt install ./strata-mod-host_<version>_amd64.deb`, then run `strata-mod-host`.
+- **Other Linux:** extract `strata-mod-host-<version>-linux-x64.tar.gz` and run `./strata-mod-host`.
 
 Put package zips in a folder per game under `packages/` (for example `packages/valheim/`) and open
-http://localhost:8080. `packages/` is in the folder ModHost runs in: on Windows, open it from the Start menu with
-**ModHost folder**. To change settings, copy [modhost.example.yaml](modhost.example.yaml) to `modhost.yaml` there.
+http://localhost:8080. `packages/` is in the folder Strata Mod Host runs in: on Windows, open it from the Start menu
+with **Strata Mod Host folder**. To change settings, copy [strata-mod-host.example.yaml](strata-mod-host.example.yaml)
+to `strata-mod-host.yaml` there.
 
 ### Docker Compose
 
@@ -27,8 +29,8 @@ Save this as `compose.yaml`:
 
 ```yaml
 services:
-  modhost:
-    image: ghcr.io/midnightsfx/privatemodhost:latest
+  strata-mod-host:
+    image: ghcr.io/midnightsfx/strata-mod-host:latest
     ports: ["8080:8080"]
     volumes:
       - ./packages:/packages

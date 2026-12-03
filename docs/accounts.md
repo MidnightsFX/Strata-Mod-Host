@@ -12,17 +12,17 @@ auth:                       # each method listed turns on, even with nothing und
 
   discord:
     client_id: "123456789012345678"
-    client_secret: "..."    # or MODHOST_DISCORD_CLIENT_SECRET
+    client_secret: "..."    # or STRATA_MOD_HOST_DISCORD_CLIENT_SECRET
 
   github:
     client_id: Iv1....
-    client_secret: "..."    # or MODHOST_GITHUB_CLIENT_SECRET
+    client_secret: "..."    # or STRATA_MOD_HOST_GITHUB_CLIENT_SECRET
 
   password:                 # needs email, so forgotten passwords can be reset
 
 email:
-  smtp_url: smtps://user:password@smtp.example.com:465   # or MODHOST_SMTP_URL
-  from: Mod Host <mods@example.com>
+  smtp_url: smtps://user:password@smtp.example.com:465   # or STRATA_MOD_HOST_SMTP_URL
+  from: Strata Mod Host <mods@example.com>
 ```
 
 ## Sign-in methods
@@ -30,8 +30,8 @@ email:
 Sign-in only works when `public_url` is the address people open in their browser.
 
 - **Steam** needs nothing registered. An optional `api_key` (a [Steam Web API key](https://steamcommunity.com/dev/apikey),
-  or `MODHOST_STEAM_API_KEY`) shows Steam names; without it new accounts are named like `Steam_user_5678`, after the
-  end of the SteamID.
+  or `STRATA_MOD_HOST_STEAM_API_KEY`) shows Steam names; without it new accounts are named like `Steam_user_5678`,
+  after the end of the SteamID.
 - **Discord:** create an application in the [Discord developer portal](https://discord.com/developers/applications).
   Under OAuth2, add the redirect `{public_url}/auth/discord/callback` and copy the client id and secret.
 - **GitHub:** create an OAuth app under Settings → Developer settings → [OAuth Apps](https://github.com/settings/developers)
@@ -74,8 +74,8 @@ the last 50 uploads.
 
 ## Data
 
-Accounts, sessions, teams, tokens and the upload log are in `<data_dir>/modhost.db` (SQLite). Back it up with the
-server stopped, or with `sqlite3 modhost.db ".backup backup.db"` while it runs. Sessions, API tokens, invites and email
-links are stored only as SHA-256 hashes, and passwords as Argon2id hashes. Sign-in cookies are `HttpOnly` and
-`SameSite=Lax`, and `Secure` when `public_url` is https. Every form carries a per-session token and must come from
+Accounts, sessions, teams, tokens and the upload log are in `<data_dir>/strata-mod-host.db` (SQLite). Back it up with
+the server stopped, or with `sqlite3 strata-mod-host.db ".backup backup.db"` while it runs. Sessions, API tokens,
+invites and email links are stored only as SHA-256 hashes, and passwords as Argon2id hashes. Sign-in cookies are
+`HttpOnly` and `SameSite=Lax`, and `Secure` when `public_url` is https. Every form carries a per-session token and must come from
 `public_url`'s origin.
