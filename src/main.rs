@@ -1,5 +1,6 @@
 mod account;
 mod admin;
+mod app_auth;
 mod auth;
 mod config;
 mod db;
@@ -7,6 +8,8 @@ mod email;
 mod index;
 mod manifest;
 mod metadata;
+mod modpack_pages;
+mod modpacks;
 mod package;
 mod pages;
 mod publish;
@@ -31,7 +34,7 @@ use crate::config::Config;
 use crate::server::AppState;
 
 const USAGE: &str = "\
-modhost: a self-hosted mod source with a Thunderstore-compatible package listing
+modhost: a self-hosted mod source with a package listing for mod managers
 
 Usage: modhost [--config <path>]
 
@@ -82,6 +85,7 @@ async fn main() -> ExitCode {
     );
     tokio::spawn(server::run_rescans(state.clone()));
     tokio::spawn(strata::run_release_checks(state.clone()));
+    tokio::spawn(modpacks::run_cleanups(state.clone()));
     let app = server::router(state.clone()).into_make_service_with_connect_info::<SocketAddr>();
     let result = axum::serve(listener, app).with_graceful_shutdown(shutdown_signal()).await;
     info!("shutting down");

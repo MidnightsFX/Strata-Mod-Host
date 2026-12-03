@@ -15,7 +15,7 @@ use crate::auth::{MaybeViewer, Viewer, csrf_field};
 use crate::index::{Community, Package, Search, Sort, sha256_hex};
 use crate::manifest::PackageRef;
 use crate::server::AppState;
-use crate::strata;
+use crate::{modpack_pages, strata};
 
 const PAGE_SIZE: usize = 50;
 const STYLE: &str = include_str!("../static/style.css");
@@ -135,6 +135,8 @@ async fn home(State(state): State<Arc<AppState>>, MaybeViewer(viewer): MaybeView
                     h2 { a href=(state.urls.community_page(&c.id)) { (c.name) } }
                     p.muted {
                         (c.packages.len()) " packages"
+                        @let modpacks = state.db.modpack_count(&c.id).unwrap_or(0);
+                        @if modpacks > 0 { " · " a href=(state.urls.modpacks_page(&c.id)) { (modpacks) " modpacks" } }
                         @if !c.problems.is_empty() { " · " (c.problems.len()) " files skipped" }
                     }
                     (source_urls(&state, c))
@@ -190,6 +192,7 @@ async fn community_page(
     let body = html! {
         (strata::buttons(&state, Some(&community.id)))
         h1 { (community.name) }
+        (modpack_pages::tabs(&state, community, modpack_pages::Tab::Packages))
         @if viewer.as_ref().is_some_and(Viewer::active) {
             p { a.button href=(state.urls.path(&format!("/c/{c}/upload/"))) { "Upload a package" } }
         }

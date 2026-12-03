@@ -2,7 +2,7 @@
 name = "steam-modhost"
 version = "0.1.0"
 edition = "2024"
-description = "Self-hosted mod source with a Thunderstore-compatible package listing"
+description = "Self-hosted mod source with a package listing for mod managers"
 repository = "https://github.com/MidnightsFX/PrivateModHost"
 publish = false
 

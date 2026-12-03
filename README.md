@@ -1,292 +1,56 @@
 # Steam ModHost
 
-A small self-hosted mod source. Put Thunderstore-format package zips in a folder and `modhost`
-serves them:
+![ModHost's home page with three game communities](docs/images/landing-page.png)
 
-- **Thunderstore's v1 listing, in its exact shape.** Strata, r2modman and any other
-  Thunderstore client can read a community the way they read thunderstore.io or hexium.gg.
-- **Its own API (`/api/v2`).** It is community-scoped and has exact package lookups, optional version history,
-  READMEs and changelogs, incompatibilities and load priority. It also has a publish endpoint. See [the API docs](docs/api.md).
-- **Browsable pages.** There is a community list, a searchable package list and package pages with the rendered README.
-- **Strata buttons.** One click adds the server to the Strata mod manager, and another downloads Strata's latest release.
-- **Accounts and uploads (optional).** People sign in with Steam, Discord, GitHub or an email address and password,
-  form teams, and upload from the site or with an API token. Admins approve accounts, send invites, and deprecate or
-  remove packages.
+A self-hosted mod source for Steam games. Drop mod package zips into a folder per game and ModHost serves them to mod
+managers such as Strata and r2modman, with a browsable site, an API, modpacks, and optional sign-in, teams and uploads.
+One binary for Windows and Linux, or a Docker image.
 
-It is a single binary for Windows and Linux, and can also run in Docker.
+## Install
 
-## Run it
+### Manually
+
+Needs [Rust](https://rustup.rs).
 
 ```sh
+git clone https://github.com/MidnightsFX/PrivateModHost.git
+cd PrivateModHost
 cargo build --release
-./target/release/modhost                       # reads ./modhost.yaml if it exists
-./target/release/modhost --config path/to/modhost.yaml
+./target/release/modhost
 ```
 
-Open http://localhost:8080. With no config it serves `./packages` on 127.0.0.1:8080 and keeps
-download counts and the accounts database in `./data`. To change settings, copy [modhost.example.yaml](modhost.example.yaml) to `modhost.yaml`.
-Five environment variables override the matching settings: `MODHOST_BIND_ADDRESS`, `MODHOST_PORT`, `MODHOST_PUBLIC_URL`,
-`MODHOST_PACKAGES_DIR` and `MODHOST_DATA_DIR`. `MODHOST_CONFIG` names the config file. Four more fill in sign-in
-secrets (see [Accounts and uploads](#accounts-and-uploads)).
-
-`public_url` matters. Every URL in the listing (downloads, icons, chunks) is absolute and built from it.
-Set it to the address clients use, for example `https://mods.example.com`.
-
-## Packages folder
-
-```
-packages/
-  valheim/                          one folder per community (a-z, 0-9, -)
-    ValheimModding-Jotunn-2.30.3.zip
-    MyTeam-MyMod-1.0.0.zip
-    packages.yaml                   optional listing metadata
-  lethal-company/
-    ...
-```
-
-Each zip is a Thunderstore package:
-- `manifest.json`, `icon.png` (256×256) and `README.md` at the root;
-- an optional `CHANGELOG.md`;
-- the mod files.
-
-**Owner (team).** A zip named like Thunderstore's downloads, `Owner-Name-1.2.3.zip`, gets its
-owner from the file name. The name and version in the file name must match the manifest. Any
-other file name uses the community's `default_owner` from the config. Without one, the zip is skipped.
-
-**manifest.json** is checked the way Thunderstore checks it:
-- `name` uses letters, digits and `_`;
-- `version_number` is `1.2.3`;
-- `website_url` is empty or an http(s) URL;
-- `description` is at most 250 characters;
-- `dependencies` are `Owner-Name-1.2.3`.
-
-Two optional fields are understood as well:
-
-```json
-{
-  "incompatibilities": ["Someone-OtherMod", "Someone-Thing-1.0.0"],
-  "load_priority": 10
-}
-```
-
-`incompatibilities` entries are `Owner-Name` (any version) or `Owner-Name-1.2.3` (that version).
-`load_priority` is a whole number. Its meaning belongs to the mod manager; this server only
-checks and serves it. Both appear in `/api/v2` only. The v1 listing stays exactly Thunderstore's shape.
-
-**packages.yaml** holds what a zip cannot carry. Every field is optional:
-
-```yaml
-MyTeam-MyMod:
-  categories: [Tools, Server-side]
-  pinned: true
-  deprecated: false
-  nsfw: false
-  donation_link: https://ko-fi.com/myteam
-```
-
-Categories listed in the config come first. Any other category a package uses is added to the community.
-
-**Changes are picked up** within `rescan_interval_secs` (30 by default). The server polls rather than
-watching for file events, because those do not reach Docker bind mounts from Windows hosts or network shares.
-Only zips whose size or modification time changed are read again.
-
-A zip that fails a check is skipped. The server logs it, and lists it under "Skipped files" on the
-community's page with the reason. The same happens to a second zip that gives an Owner-Name-Version already present.
-A version's release date is the zip's modification time.
-
-## API
-
-[docs/api.md](docs/api.md) documents both APIs: the Thunderstore-compatible listing under `/c/{community}/api/v1/`, and
-the server's own API under `/api/v2`, including publishing. Every page of the site links to it at the bottom. To link
-somewhere else, such as your own copy of the docs, set `docs_url` in the config; `docs_url: ""` removes the link.
-
-A publishing script can check its token first: `GET /api/v2/current-user` with the same `Authorization: Bearer` header
-answers with the teams that token may publish under, such as `{"kind": "user", "name": "alice", "teams":
-[{"name": "Alpha"}], "any_team": false}`, and writes nothing ([Checking a token](docs/api.md#checking-a-token)).
-
-## Accounts and uploads
-
-Accounts are off until the config turns on a sign-in method. Without one the site has no sign-in link and only
-`publishers` tokens from the config can publish, as before.
-
-```yaml
-signups: approval           # anyone can sign up and waits for an admin; or invite: only invite links create accounts
-admins: ["steam:76561198000000000", "email:me@example.com"]
-
-auth:                       # each method listed turns on, even with nothing under it; enabled: false turns it off again
-  steam:
-
-  discord:
-    client_id: "123456789012345678"
-    client_secret: "..."    # or MODHOST_DISCORD_CLIENT_SECRET
-
-  github:
-    client_id: Iv1....
-    client_secret: "..."    # or MODHOST_GITHUB_CLIENT_SECRET
-
-  password:                 # needs email, so forgotten passwords can be reset
-
-email:
-  smtp_url: smtps://user:password@smtp.example.com:465   # or MODHOST_SMTP_URL
-  from: Mod Host <mods@example.com>
-```
-
-**Setting up each method.** Sign-in only works when `public_url` is the address people open in their browser.
-- **Steam** needs nothing registered. An optional `api_key` (a [Steam Web API key](https://steamcommunity.com/dev/apikey),
-  or `MODHOST_STEAM_API_KEY`) shows Steam names; without it new accounts are named like `Steam_user_5678`, after the
-  end of the SteamID.
-- **Discord:** create an application in the [Discord developer portal](https://discord.com/developers/applications). Under
-  OAuth2, add the redirect `{public_url}/auth/discord/callback` and copy the client id and secret.
-- **GitHub:** create an OAuth app under Settings → Developer settings → [OAuth Apps](https://github.com/settings/developers)
-  with the callback URL `{public_url}/auth/github/callback`, then copy the client id and generate a secret.
-- **Email and password:** sign-up sends a confirmation link (valid 24 hours), and the account cannot sign in until it is
-  opened. "Forgot your password?" sends a single-use reset link (valid 1 hour) and signs the account out everywhere.
-  Failed sign-ins are limited to 10 per account and per client in 15 minutes, and emails to 3 per address.
-  Behind a reverse proxy, set `behind_proxy: true` so these limits use the client's address from `X-Forwarded-For`.
-
-**Who can upload.** A new account starts out waiting. It can sign in and see its account page, but cannot create teams,
-tokens or uploads until an admin approves it on `/admin/`. An invite link, which an admin creates on `/admin/`, works once
-for 7 days and creates an approved account in either mode. In `invite` mode, signing up without one is refused.
-
-**Admins** are listed by sign-in identity: `steam:<SteamID64>`, `discord:<user id>`, `github:<user id>` or
-`email:<address>` (counted once the address is confirmed). Your account page shows your identities to copy from.
-Admins are always approved.
-
-**Teams.** A team's name is the owner in `Owner-Name-1.2.3`, so members can publish packages with that owner.
-Any approved user can create a team, and team owners add members by username. A name that matches an owner already on the
-server (a package or a `publishers` owner) is reserved. Only an admin can create that team and give it to someone,
-which is how existing packages get a team that can update them.
-
-**Uploading.** `/c/{community}/upload/` takes a zip (one package, or a [bundle](docs/api.md#bundles-and-metadata)) for one of your teams.
-For scripts, create an API token on your account page: it starts with `mh_`, is shown once, and works with the
-[publish API](docs/api.md#publishing) for your teams until you revoke it. Versions go live at once.
-
-**Moderation.** Team members and admins can deprecate or undeprecate a package on its page, which updates
-`packages.yaml`. Admins can remove a version: its zip moves to `<data_dir>/removed/<community>/`, from where it can be
-put back by hand. On `/admin/` admins also disable accounts (which signs them out and revokes their tokens), create teams
-for users, and see the last 50 uploads.
-
-**Data.** Accounts, sessions, teams, tokens and the upload log are in `<data_dir>/modhost.db` (SQLite). Back it up with
-the server stopped, or with `sqlite3 modhost.db ".backup backup.db"` while it runs. Sessions, API tokens, invites and
-email links are stored only as SHA-256 hashes, and passwords as Argon2id hashes. Sign-in cookies are `HttpOnly` and
-`SameSite=Lax`, and `Secure` when `public_url` is https. Every form carries a per-session token and must come from
-`public_url`'s origin.
-
-## Pages
-
-| Page | Contents |
-| --- | --- |
-| `/` | the Strata buttons, the communities and the URLs to add them to a mod manager |
-| `/c/{community}/` | the Strata buttons, packages with search, category filter, sort, paging, and the skipped files |
-| `/c/{community}/p/{owner}/{name}/` | the README, linked dependencies, incompatibilities, load priority, the changelog and every version with download links |
-| `/signin/`, `/signup/`, `/forgot/` | signing in, creating a password account, resetting a password |
-| `/account/` | username, sign-in methods, email and password, teams and API tokens |
-| `/teams/{name}/` | a team's members and packages |
-| `/upload/`, `/c/{community}/upload/` | uploading a package |
-| `/admin/` | accounts, invites, teams and recent uploads (admins only) |
-| `/strata/` | Strata's downloads, and how to add the server to Strata by hand |
-
-README and changelog markdown comes from uploaded packages, so it is sanitized before rendering.
-
-## Docker
-
-```sh
-docker build -t modhost .
-docker run -d --name modhost -p 8080:8080 \
-  -v /srv/mods/packages:/packages -v /srv/mods/data:/data \
-  -e MODHOST_PUBLIC_URL=https://mods.example.com \
-  modhost
-```
-
-To use a config file, mount it at `/config/modhost.yaml`. The image runs as user 10001. On Linux,
-give it write access to the mounted folders (for publishing, download counts and the accounts database), or start it
-with `--user $(id -u):$(id -g)`. Pass sign-in secrets as `-e MODHOST_DISCORD_CLIENT_SECRET=...` and the like rather than
-writing them into the mounted config.
+Put package zips in a folder per game under `packages/` (for example `packages/valheim/`) and open
+http://localhost:8080. To change settings, copy [modhost.example.yaml](modhost.example.yaml) to `modhost.yaml`.
 
 ### Docker Compose
 
-[examples/compose](examples/compose) is a ready-to-run setup with a Valheim community:
-
-```
-examples/compose/
-  compose.yaml                 builds the image, serves on port 8080, keeps download counts and accounts in a named volume
-  modhost.yaml                 the Valheim community: name, wiki link, categories; sign-in settings commented out
-  .env.example                 sign-in secrets; copy it to .env
-  packages/valheim/
-    packages.yaml              categories and pinning for packages in the folder
-```
-
 ```sh
-cd examples/compose
+git clone https://github.com/MidnightsFX/PrivateModHost.git
+cd PrivateModHost/examples/compose
 docker compose up -d --build
 ```
 
-Copy package zips into `packages/valheim/`, named like `ValheimModding-Jotunn-2.30.3.zip`. They are listed
-within 30 seconds at http://localhost:8080/c/valheim/. The Valheim listing URL for Strata is
-`http://localhost:8080/c/valheim/api/v1/package-listing-index/`.
+Put package zips in `examples/compose/packages/valheim/` and open http://localhost:8080. Settings are in
+`examples/compose/modhost.yaml`.
 
-To add another community, create its folder next to `valheim`; it is listed on the next scan. For a display
-name and categories, also add a `communities` entry to `modhost.yaml` and run `docker compose restart`. For other machines,
-set `MODHOST_PUBLIC_URL` in `compose.yaml` to the HTTPS address in front of the server.
+## Documentation
 
-To let people sign in and upload, uncomment `auth` and the sign-in methods you want in `modhost.yaml` and add yourself to
-`admins`. Put the secrets in `.env` (copy `.env.example`; git ignores `.env`) and run `docker compose up -d`.
+- [Running and configuring](docs/configuration.md): settings, environment variables, `public_url` and the site's pages
+- [Packages](docs/packages.md): the packages folder, the zip format and `packages.yaml`
+- [Accounts and uploads](docs/accounts.md): sign-in methods, admins, teams, uploading and moderation
+- [Mod managers](docs/mod-managers.md): the Strata buttons, adding the server by hand, and HTTPS
+- [Docker](docs/docker.md): the image, the Compose example and running on the internet
+- [Home server](examples/home-server/README.md): hosting publicly from a home network with Caddy and Cloudflare
+- [API](docs/api.md): the v1 listing, the v2 API, publishing and modpacks
 
-### On the internet
+### Adding a game
 
-[examples/home-server](examples/home-server) runs the server publicly from a home network. Caddy sits in front with a Let's Encrypt
-certificate obtained through Cloudflare DNS, and an updater keeps the Cloudflare DNS records on the network's
-public address. Its [README](examples/home-server/README.md) lists the one-time steps in Cloudflare and on the router.
+Any folder under `packages/` already serves a game's mods. A PR for a new game turns on Strata for it:
 
-## Add it to Strata
-
-The home page and the Valheim community page start with two buttons:
-
-- **Add to Strata** opens `strata://add-source?url={public_url}&community=valheim&name={site_name}`.
-  Strata asks once, then adds the server to its Valheim mod sources, or says it has it already. Strata takes mods from
-  servers only for Valheim so far, so other communities don't show this button.
-- **Download Strata Modmanager** links straight to the Windows installer of Strata's latest GitHub release. Without a
-  release it leads to `/strata/`, which says Strata isn't available for download yet. `/strata/` also lists the Linux
-  downloads and how to add the server by hand.
-
-The server asks GitHub for the latest release of the repository named in `strata` once an hour, and keeps the answer
-in `<data_dir>/strata-release.json` so a restart offers it at once:
-
-```yaml
-strata:
-  github_repo: MidnightsFX/Steam_ModManager
-```
-
-Without `github_repo` it never calls GitHub. It calls without a token, so it sees only public releases (not drafts or
-pre-releases), and GitHub allows 60 calls an hour per address; unchanged answers don't count. Strata's release workflow
-names its files `strata_<version>_x64-setup.exe`, `_amd64.AppImage` and `_amd64.deb`, and the buttons pick them by
-those endings.
-
-To add the server by hand, or to another Thunderstore client, use a custom source with:
-
-- **Listing URL:** `{public_url}/c/{community}/api/v1/package-listing-index/`, for example
-  `http://localhost:8080/c/valheim/api/v1/package-listing-index/`. If the index cannot be read,
-  the app falls back to `{public_url}/c/{community}/api/v1/package/`.
-- **API base:** `{public_url}`. READMEs, changelogs, categories, incompatibilities and load priority
-  come from `/api/v2`. This server has none of Thunderstore's `/api/experimental` endpoints.
-
-Each community's card on the home page shows these URLs.
-
-The app allows plain `http://` only for `localhost` and `127.0.0.1`. For use from other machines, put
-the server behind HTTPS. For example, with Caddy (and `public_url: https://mods.example.com`):
-
-```
-mods.example.com {
-    reverse_proxy 127.0.0.1:8080
-}
-```
-
-## Development
-
-```sh
-cargo test      # unit tests, offline; Steam, Discord, GitHub and mail are replaced by local stand-ins
-cargo clippy --all-targets
-```
-
-`tests/fixtures/thunderstore_v1_sample.json` holds three packages from a real Thunderstore Valheim
-chunk, fetched once. The v1 shape test checks the listing's key order and JSON types against it.
+1. Check that [Strata](https://github.com/MidnightsFX/Steam_ModManager) supports the game.
+2. Add the game's community id, as Strata names it (for example `lethal-company`), to `COMMUNITIES` in
+   [src/strata.rs](src/strata.rs).
+3. Modpacks share only settings under `BepInEx/config/` ([src/modpacks.rs](src/modpacks.rs)). If the game's mods keep
+   theirs elsewhere, handle that in the same PR.
+4. Run `cargo test` and `cargo clippy --all-targets`.
+5. Open the PR against `master`, naming the game, its community id and the Strata release that supports it.

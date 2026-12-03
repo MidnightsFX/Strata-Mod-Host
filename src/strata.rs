@@ -193,6 +193,13 @@ pub fn add_source_link(state: &AppState, community: &str) -> String {
     format!("strata://add-source?{}", serde_urlencoded::to_string(query).unwrap_or_default())
 }
 
+/// Opens Strata, which offers to make a profile that follows the modpack.
+pub fn modpack_link(state: &AppState, community: &str, owner: &str, name: &str) -> String {
+    let query =
+        [("server", state.config.public_url.as_str()), ("community", community), ("owner", owner), ("name", name)];
+    format!("strata://modpack?{}", serde_urlencoded::to_string(query).unwrap_or_default())
+}
+
 /// The buttons at the top of the home and community pages. Without a release to offer, the download
 /// button leads to the Strata page, which says so.
 pub fn buttons(state: &AppState, community: Option<&str>) -> Markup {

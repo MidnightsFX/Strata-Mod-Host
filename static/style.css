@@ -164,6 +164,14 @@ details.remove summary { cursor: pointer; color: var(--muted); }
 }
 .tag.warn { background: var(--warn); color: var(--warn-text); }
 
+nav.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: 0 0 16px; }
+nav.tabs a { padding: 6px 14px; border: 1px solid transparent; border-bottom: 0; border-radius: 6px 6px 0 0; margin-bottom: -1px; }
+nav.tabs a[aria-current] { background: var(--panel); border-color: var(--line); color: var(--text); font-weight: 600; }
+
+.revision { border-left: 3px solid var(--line); padding: 2px 0 2px 14px; margin: 14px 0; }
+.revision .markdown { margin: 8px 0; padding: 2px 14px; }
+ul.diff, ul.files { margin: 6px 0; padding-left: 20px; }
+
 .pager { display: flex; gap: 16px; align-items: center; justify-content: center; margin: 20px 0; }
 
 .crumbs { margin: 0 0 12px; }

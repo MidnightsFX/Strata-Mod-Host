@@ -2,8 +2,8 @@
 
 A ModHost server has two APIs:
 
-- **The Thunderstore-compatible listing (v1)** at `/c/{community}/api/v1/`. Strata, r2modman and other Thunderstore
-  clients read it the way they read thunderstore.io.
+- **The mod manager listing (v1)** at `/c/{community}/api/v1/`. Strata, r2modman and other mod managers install
+  from it.
 - **The server's own API (v2)** at `/api/v2/`. It looks up exact packages and versions, many at once if needed, and
   serves READMEs, changelogs, incompatibilities and load priority. It is also how packages are published.
 
@@ -11,7 +11,7 @@ The examples use `https://mods.example.com` as the server. Every URL in a respon
 server's configured `public_url`.
 
 - [Conventions](#conventions)
-- [Thunderstore-compatible listing (v1)](#thunderstore-compatible-listing-v1)
+- [Mod manager listing (v1)](#mod-manager-listing-v1)
 - [API v2](#api-v2)
   - [Objects](#objects)
   - [Communities](#communities)
@@ -24,6 +24,12 @@ server's configured `public_url`.
   - [Package zips](#package-zips)
   - [Bundles and metadata](#bundles-and-metadata)
   - [Responses](#responses)
+- [Modpacks](#modpacks)
+  - [Definitions](#definitions)
+  - [Reading modpacks](#reading-modpacks)
+  - [Pushing a revision](#pushing-a-revision)
+  - [Config files](#config-files)
+  - [Signing Strata in](#signing-strata-in)
 
 ## Conventions
 
@@ -31,7 +37,7 @@ server's configured `public_url`.
 digits and `_`. A version is three whole numbers, `1.2.3`. A package id is `Owner-Name` and a version id is
 `Owner-Name-1.2.3`. Names in paths are case-sensitive.
 
-**Dates.** v2 dates look like `2026-12-01T21:21:54.000000Z`; v1 dates keep Thunderstore's form,
+**Dates.** v2 dates look like `2026-12-01T21:21:54.000000Z`; v1 dates keep the listing's usual form,
 `2026-12-01T21:21:54.000000+00:00`. A version's release date is when its zip was last modified on the server.
 
 **Errors.** A v2 error is JSON with a matching status code:
@@ -42,13 +48,13 @@ digits and `_`. A version is three whole numbers, `1.2.3`. A package id is `Owne
 
 A publish error can also list problems per file (see [Responses](#responses)). An unknown path under `/api/` answers
 `404` with `{"error": "no such endpoint"}`. The v1 listing answers an unknown community with
-`404 {"detail": "Not found."}`, as Thunderstore does.
+`404 {"detail": "Not found."}`, the form mod managers expect.
 
 **Authentication.** Only publishing and [checking a token](#checking-a-token) need a token. Everything else is public.
 
 **Browsers.** The server sends no CORS headers, so a script on another website cannot read the API from a browser.
 
-## Thunderstore-compatible listing (v1)
+## Mod manager listing (v1)
 
 | Endpoint | Response |
 | --- | --- |
@@ -56,7 +62,7 @@ A publish error can also list problems per file (see [Responses](#responses)). A
 | `GET /c/{community}/api/v1/package-listing-chunk/{hash}/` | gzipped JSON array of packages |
 | `GET /c/{community}/api/v1/package/` | every package as one plain JSON array |
 
-These work the way Thunderstore's do:
+These work the way mod managers expect:
 
 - The gzip responses are raw gzip bytes sent as `application/octet-stream`, with no `Content-Encoding`. Decompress
   the body yourself.
@@ -73,7 +79,7 @@ curl -s https://mods.example.com/c/valheim/api/v1/package-listing-index/ | gunzi
 curl -s https://mods.example.com/c/valheim/api/v1/package-listing-chunk/5f0c.../ | gunzip
 ```
 
-A package in the listing has Thunderstore's v1 shape, with its keys in Thunderstore's order:
+A package in the listing has the standard v1 shape, with its keys in the standard order:
 
 ```json
 {
@@ -110,13 +116,13 @@ A package in the listing has Thunderstore's v1 shape, with its keys in Thunderst
 }
 ```
 
-Where this differs from Thunderstore:
+Specific to this server:
 
 - `uuid4` is derived from the community and the package or version name, so it stays the same across restarts.
 - `rating_score` is always `0` and `is_active` is always `true`.
-- `categories` holds category names, as Thunderstore's does. Their slugs are in v2.
-- Incompatibilities and load priority are only in v2, so the v1 shape stays exactly Thunderstore's.
-- There are none of Thunderstore's `/api/experimental` endpoints.
+- `categories` holds category names. Their slugs are in v2.
+- Incompatibilities and load priority are only in v2, so the v1 shape stays standard.
+- There are no `/api/experimental` endpoints.
 
 ## API v2
 
@@ -307,6 +313,9 @@ Send `Authorization: Bearer <token>`. A token comes from one of two places:
   It starts with `mh_`, is shown once, and publishes for the teams you belong to until you revoke it. Your account must
   be approved by an admin first.
 
+A token Strata gets by [signing in](#signing-strata-in) may only push modpacks; publishing packages with it answers
+`403` with `this token may only publish modpacks`.
+
 ### Checking a token
 
 `GET /api/v2/current-user` says which teams a token may publish under, without publishing anything. It checks the
@@ -341,7 +350,7 @@ whether a publish would be accepted, and `200` would say the token works.
 
 ### Package zips
 
-A package zip is a Thunderstore package. At its root it has:
+A package zip has at its root:
 
 - `manifest.json`;
 - `icon.png`, a 256×256 PNG;
@@ -349,7 +358,7 @@ A package zip is a Thunderstore package. At its root it has:
 - optionally `CHANGELOG.md`, UTF-8 text;
 - the mod files.
 
-`manifest.json` follows Thunderstore's rules, plus two optional fields:
+`manifest.json` has these fields:
 
 | Field | Rule |
 | --- | --- |
@@ -430,3 +439,134 @@ On success the server answers `201 Created` with the published versions and the 
 ```
 
 `file` is the entry's name inside a bundle, `upload` for a single package, or `packages metadata`.
+
+## Modpacks
+
+A modpack is a numbered series of revisions of one **definition**: the mods of a profile, each at an exact version and
+from a named source, and the profile's settings files. A revision holds references, not mod files, so a pack can list
+mods from Thunderstore, Hexium, Nexus Mods, this server or another one. Strata turns a profile into a modpack, pushes a
+new revision whenever the author changes that profile, and keeps subscribers' profiles in step: mods a new revision
+adds are installed, mods it drops are removed, and settings the subscriber changed themselves are kept unless the
+author changed the same setting.
+
+Modpacks belong to an owner (a team), like packages, and live in a community. The site lists them at
+`/c/{community}/modpacks/`, with a page per modpack showing its mods, settings files and the changes of each revision.
+
+### Definitions
+
+```json
+{
+  "format": 1,
+  "community": "valheim",
+  "sources": [
+    {"id": "our-mods", "name": "Our Mods",
+     "listing_url": "https://mods.example.com/c/valheim/api/v1/package-listing-index/",
+     "api_base": "https://mods.example.com"}
+  ],
+  "mods": [
+    {"source": "thunderstore", "name": "denikson-BepInExPack_Valheim", "version": "5.4.2202", "enabled": true},
+    {"source": "our-mods", "name": "MyTeam-MyMod", "version": "1.0.0", "enabled": false},
+    {"source": "nexus", "name": "BetterUI", "display_name": "Better UI", "version": "2.1",
+     "mod_id": 189, "file_id": 4511, "enabled": true}
+  ],
+  "config": [
+    {"path": "BepInEx/config/randyknapp.mods.epicloot.cfg", "sha256": "9f2c…", "size": 18342}
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `format` | `1` |
+| `community` | the community the pack is pushed to |
+| `sources` | mod sources other than `thunderstore`, `hexium` and `nexus`, which every client knows. `id` (`a-z`, `0-9`, `-`) only names the source inside this definition; clients recognise it by `listing_url`. URLs are https, or plain http for this server or `localhost` |
+| `mods[].source` | `thunderstore`, `hexium`, `nexus`, or an id from `sources` |
+| `mods[].name` | `Owner-Name`; for Nexus Mods, the folder the mod installs into |
+| `mods[].version` | the exact version (for Nexus Mods, the file's version text) |
+| `mods[].enabled` | whether the mod is switched on |
+| `mods[].mod_id`, `file_id` | Nexus Mods only: the mod and the exact file |
+| `mods[].display_name` | optional, shown instead of `name` |
+| `config[].path` | under `BepInEx/config/`, with `/`, ending in `.cfg`, `.yml`, `.yaml`, `.json`, `.txt` or `.ini` |
+| `config[].sha256`, `size` | the file's content, stored once under that hash (see [Config files](#config-files)) |
+
+A definition holds at most 1000 mods (each once: by name, or a Nexus mod by `mod_id`) and 2000 settings files of at
+most 8 MiB each and 64 MiB together. Unknown fields are refused, so a definition is stored exactly as it was checked.
+
+### Reading modpacks
+
+| Request | Answer |
+| --- | --- |
+| `GET /api/v2/communities/{community}/modpacks` | `{community, total, page, per_page, modpacks: [Modpack]}`. Query: `q` (owner, name or description), `sort` (`updated`, `created` or `name`), `page`, `per_page` (at most 100) |
+| `GET /api/v2/communities/{community}/modpacks/{owner}/{name}` | a Modpack, plus `latest`: `{revision, date_created, created_by, changelog}`. This is what subscribers poll |
+| `GET …/modpacks/{owner}/{name}/revisions` | `{total, revisions: [{revision, date_created, created_by, changelog}]}`, newest first; `page`, `per_page` |
+| `GET …/modpacks/{owner}/{name}/revisions/{revision}` | `{revision, date_created, created_by, changelog, community, owner, name, definition}` |
+
+A Modpack is:
+
+```json
+{
+  "community": "valheim", "owner": "MyTeam", "name": "CozyBuilds", "description": "Building, without the grind",
+  "date_created": "2026-12-01T21:21:54.000000Z", "date_updated": "2026-12-02T08:10:00.000000Z",
+  "latest_revision": 7,
+  "page_url": "https://mods.example.com/c/valheim/modpacks/MyTeam/CozyBuilds/",
+  "revisions_url": "https://mods.example.com/api/v2/communities/valheim/modpacks/MyTeam/CozyBuilds/revisions"
+}
+```
+
+Owner and name match without regard to case.
+
+### Pushing a revision
+
+```sh
+curl -X POST https://mods.example.com/api/v2/communities/valheim/modpacks/MyTeam/CozyBuilds/revisions \
+  -H "Authorization: Bearer $MODHOST_TOKEN" -H "Content-Type: application/json" \
+  -d '{"base_revision": 6, "definition": {...}, "changelog": "Adds Plant Everything", "description": "Building, without the grind"}'
+```
+
+| Field | Meaning |
+| --- | --- |
+| `base_revision` | the revision the new one was made from; `null` creates the modpack with revision 1 |
+| `definition` | the new [definition](#definitions) |
+| `changelog` | optional markdown, at most 10,000 characters |
+| `description` | optional, one line of at most 250 characters; replaces the modpack's description |
+
+The token must be allowed to publish for the owner, as for packages; owner and name use letters, digits and `_`.
+
+| Status | When |
+| --- | --- |
+| `201` | stored: `{"revision": 7, "page_url": "…"}` |
+| `400` | the definition, changelog or description is invalid; `error` says what |
+| `401`, `403` | as for [publishing](#responses) |
+| `404` | the community does not exist, or `base_revision` names a modpack that does not |
+| `409` | someone pushed since `base_revision`, or the modpack exists and `base_revision` was `null`: `{"error": "…", "latest": 7}` |
+| `422` | the server lacks some settings files: `{"error": "upload these config files first", "missing": ["9f2c…"]}` |
+
+After a `409`, read the latest revision and push again on top of it (or push the same definition with `latest` as the
+base to replace what is there).
+
+### Config files
+
+Settings files are stored once by their SHA-256, shared by every revision and modpack that names them.
+
+| Request | Answer |
+| --- | --- |
+| `PUT /api/v2/blobs/{sha256}` | stores the body (at most 8 MiB) under its hash: `201`, or `200` when it is there already. `400` when the body's SHA-256 is not the name. Needs a token that publishes for at least one owner |
+| `GET /api/v2/blobs/{sha256}` | the file, cached forever (`immutable`) |
+
+A push answers `422` with the hashes it lacks; upload those and push again. Files no revision names any more are
+removed after a day.
+
+### Signing Strata in
+
+Strata gets a token without anyone copying one:
+
+1. Strata makes a random secret (the verifier) and opens
+   `/strata/authorize/?state={random}&challenge={hex sha256 of the verifier}&device={computer name}` in the browser.
+2. The person signs in if needed, sees which teams Strata may push modpacks for, and approves.
+3. The page opens `strata://auth?server={public_url}&code={code}&state={state}`, and also shows the code to paste.
+   A code works once, for five minutes.
+4. Strata checks `state` and sends `POST /api/v2/auth/token` with `{"code": "…", "verifier": "…"}`. The answer is
+   `{"token": "mh_…", "username": "alice", "teams": [{"name": "Alpha"}]}`; `400` for an unknown, used or expired code
+   or a verifier that does not match, `403` for an account waiting for approval or disabled.
+
+The token is listed on the account page as "Strata on {device}", may only push modpacks, and works until it is revoked.

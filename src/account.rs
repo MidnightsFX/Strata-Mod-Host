@@ -16,7 +16,7 @@ use tracing::{error, info};
 use crate::auth::{
     MaybeViewer, Provider, Viewer, check_form, csrf_field, hash_secret, is_username, random_secret, require, see_other,
 };
-use crate::db::{Role, is_unique_violation};
+use crate::db::{Role, TokenScope, is_unique_violation};
 use crate::manifest::is_name;
 use crate::pages;
 use crate::publish::TOKEN_PREFIX;
@@ -207,11 +207,12 @@ async fn account(
                 }
                 @if !tokens.is_empty() {
                     table {
-                        thead { tr { th { "Name" } th { "Created" } th { "Last used" } th {} } }
+                        thead { tr { th { "Name" } th { "May publish" } th { "Created" } th { "Last used" } th {} } }
                         tbody {
                             @for t in &tokens {
                                 tr {
                                     td { (t.name) }
+                                    td { @if t.scope == TokenScope::Modpacks { "Modpacks" } @else { "Packages and modpacks" } }
                                     td { (date(t.created)) }
                                     td { (t.last_used.map(date).unwrap_or_else(|| "never".into())) }
                                     td {
@@ -378,7 +379,11 @@ pub fn claimed_owners(state: &AppState) -> HashSet<String> {
     let packages = index.communities.iter().flat_map(|c| c.packages.iter().map(|p| p.owner.to_lowercase()));
     let publishers =
         state.config.publishers.iter().flat_map(|p| p.owners.iter()).filter(|o| *o != "*").map(|o| o.to_lowercase());
-    packages.chain(publishers).collect()
+    let modpacks = state.db.modpack_owners().unwrap_or_else(|e| {
+        error!("reading modpack owners failed: {e}");
+        Vec::new()
+    });
+    packages.chain(publishers).chain(modpacks).collect()
 }
 
 pub fn is_team_name(name: &str) -> bool {
@@ -421,7 +426,7 @@ fn team_notice(code: &str) -> Option<(&'static str, bool)> {
         "removed" => ("Member removed.", false),
         "no-user" => ("There is no user with that name.", true),
         "last-owner" => ("A team needs at least one owner.", true),
-        "has-packages" => ("The team still has packages, so only an admin can delete it.", true),
+        "has-packages" => ("The team still has packages or modpacks, so only an admin can delete it.", true),
         _ => return None,
     })
 }
@@ -460,6 +465,7 @@ async fn team_page(
     };
     let members = state.db.members(team.id).unwrap_or_default();
     let packages = team_packages(&state, &team.name);
+    let modpacks = state.db.modpacks_of(&team.name).unwrap_or_default();
     let notice = query.ok().and_then(|Query(q)| q.n).and_then(|n| team_notice(&n));
     let manage = viewer.as_ref().filter(|v| v.owns(&team.name) || v.is_admin);
     let path = |p: &str| state.urls.path(&format!("/teams/{}/{p}", team.name));
@@ -525,12 +531,27 @@ async fn team_page(
                 }
             }
         }
+        section.panel {
+            h2 { "Modpacks" }
+            @if modpacks.is_empty() {
+                p.muted { "No modpacks yet. Strata publishes a profile as a modpack under any team you are in." }
+            } @else {
+                ul {
+                    @for m in &modpacks {
+                        li {
+                            a href=(state.urls.modpack_page(&m.community, &m.owner, &m.name)) { (m.owner) "/" (m.name) }
+                            " " span.muted { "in " (m.community) ", revision " (m.latest) }
+                        }
+                    }
+                }
+            }
+        }
         @if let Some(v) = manage {
             details.remove {
                 summary { "Delete team" }
                 form method="post" action=(path("delete")) {
                     (csrf_field(v))
-                    p.muted { "Packages stay on the server; only the team and its members list go." }
+                    p.muted { "Packages and modpacks stay on the server; only the team and its members list go." }
                     button.danger type="submit" { "Delete " (team.name) }
                 }
             }
@@ -661,7 +682,8 @@ async fn delete_team(
             "Only the team's owners can delete it.",
         );
     }
-    if !viewer.is_admin && !team_packages(&state, &team.name).is_empty() {
+    let has_modpacks = state.db.modpacks_of(&team.name).map(|m| !m.is_empty()).unwrap_or(true);
+    if !viewer.is_admin && (has_modpacks || !team_packages(&state, &team.name).is_empty()) {
         return see_other(&state, &format!("/teams/{}/?n=has-packages", team.name), Vec::new());
     }
     if let Err(e) = state.db.delete_team(team.id) {

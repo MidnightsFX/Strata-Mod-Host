@@ -25,7 +25,7 @@ use zip::ZipArchive;
 
 use crate::auth::{self, hash_secret};
 use crate::config::Publisher;
-use crate::db::UserState;
+use crate::db::{TokenScope, UserState};
 use crate::metadata::{self, Metadata};
 use crate::package::{Contents, has_root_manifest, read_contents, resolve_owner};
 use crate::server::AppState;
@@ -57,7 +57,7 @@ impl Uploader {
         }
     }
 
-    fn may_publish(&self, owner: &str) -> bool {
+    pub(crate) fn may_publish(&self, owner: &str) -> bool {
         match self {
             Uploader::Publisher(p) => p.may_publish(owner),
             Uploader::User { teams, .. } => teams.iter().any(|t| t == owner),
@@ -74,7 +74,7 @@ impl Uploader {
         }
     }
 
-    fn refusal(&self, owner: &str) -> String {
+    pub(crate) fn refusal(&self, owner: &str) -> String {
         match self {
             Uploader::Publisher(_) => format!("this token may not publish for {owner}"),
             Uploader::User { .. } => format!("you are not a member of the team {owner}"),
@@ -95,6 +95,7 @@ pub async fn publish(
     body: Body,
 ) -> Result<Response, ApiError> {
     let uploader = authenticate(&state, &headers, true)?;
+    refuse_modpack_tokens(&state, &headers)?;
     let Query(query) = query.map_err(|e| ApiError::bad_request(e.body_text()))?;
     let dir = community_dir(&state, &c).await?;
     let upload = receive(body, &dir, state.config.max_upload_mb << 20).await?;
@@ -158,15 +159,10 @@ pub async fn current_user(State(state): State<Arc<AppState>>, headers: HeaderMap
 
 /// Who the request's Bearer token publishes as. `current_user` shares this so the two cannot disagree about a
 /// token; only publishing passes `record`, which stamps the token's last use and saves a config admin's approval.
-fn authenticate(state: &AppState, headers: &HeaderMap, record: bool) -> Result<Uploader, ApiError> {
+pub(crate) fn authenticate(state: &AppState, headers: &HeaderMap, record: bool) -> Result<Uploader, ApiError> {
     let unauthorized =
         || ApiError::new(StatusCode::UNAUTHORIZED, "a valid `Authorization: Bearer <token>` header is required");
-    let token = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .map(str::trim)
-        .ok_or_else(unauthorized)?;
+    let token = bearer(headers).ok_or_else(unauthorized)?;
     if let Some(publisher) = state.config.publisher(token) {
         return Ok(Uploader::Publisher(publisher.clone()));
     }
@@ -186,6 +182,19 @@ fn authenticate(state: &AppState, headers: &HeaderMap, record: bool) -> Result<U
     }
     let teams = state.db.teams_of(user.id).map_err(ApiError::internal)?;
     Ok(Uploader::User { id: user.id, username: user.username, teams: teams.into_iter().map(|(t, _)| t.name).collect() })
+}
+
+fn bearer(headers: &HeaderMap) -> Option<&str> {
+    headers.get(header::AUTHORIZATION)?.to_str().ok()?.strip_prefix("Bearer ").map(str::trim)
+}
+
+/// Refuses a token made for Strata (scope `modpacks`) on anything that writes mod files.
+fn refuse_modpack_tokens(state: &AppState, headers: &HeaderMap) -> Result<(), ApiError> {
+    let Some(token) = bearer(headers).filter(|t| t.starts_with(TOKEN_PREFIX)) else { return Ok(()) };
+    match state.db.token_scope(&hash_secret(token)).map_err(ApiError::internal)? {
+        Some(TokenScope::Modpacks) => Err(ApiError::new(StatusCode::FORBIDDEN, "this token may only publish modpacks")),
+        _ => Ok(()),
+    }
 }
 
 /// The community's folder, created when the community is configured but has no folder yet.

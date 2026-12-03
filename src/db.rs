@@ -219,6 +219,89 @@ pub struct ApiToken {
     pub name: String,
     pub created: i64,
     pub last_used: Option<i64>,
+    pub scope: TokenScope,
+}
+
+/// What a token may do. Tokens handed to Strata only push modpacks, so a leaked one cannot publish mod files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TokenScope {
+    All,
+    Modpacks,
+}
+
+impl TokenScope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TokenScope::All => "all",
+            TokenScope::Modpacks => "modpacks",
+        }
+    }
+
+    fn parse(s: &str) -> TokenScope {
+        match s {
+            "modpacks" => TokenScope::Modpacks,
+            _ => TokenScope::All,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Modpack {
+    pub id: i64,
+    pub community: String,
+    pub owner: String,
+    pub name: String,
+    pub description: String,
+    pub created: i64,
+    pub updated: i64,
+    pub latest: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct Revision {
+    pub revision: i64,
+    /// The definition's JSON, checked before it was stored.
+    pub definition: String,
+    pub changelog: String,
+    pub created: i64,
+    pub created_by: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModpackSort {
+    Updated,
+    Created,
+    Name,
+}
+
+pub struct NewRevision<'a> {
+    pub community: &'a str,
+    pub owner: &'a str,
+    pub name: &'a str,
+    /// The revision the push was made from: `None` creates the modpack.
+    pub base: Option<i64>,
+    pub definition: &'a str,
+    pub changelog: &'a str,
+    /// Replaces the stored description when given.
+    pub description: Option<&'a str>,
+    pub created_by: &'a str,
+}
+
+#[derive(Debug)]
+pub enum PushError {
+    /// Someone pushed since `base`; the latest revision is this.
+    Stale(i64),
+    /// The modpack exists already (a push without a base); its latest revision is this.
+    Exists(i64),
+    /// A push with a base to a modpack that does not exist.
+    Missing,
+    Db(rusqlite::Error),
+}
+
+impl From<rusqlite::Error> for PushError {
+    fn from(e: rusqlite::Error) -> Self {
+        PushError::Db(e)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -285,6 +368,32 @@ fn identity_row(row: &Row) -> rusqlite::Result<Identity> {
         verified: row.get(4)?,
     })
 }
+
+fn modpack_row(row: &Row) -> rusqlite::Result<Modpack> {
+    Ok(Modpack {
+        id: row.get(0)?,
+        community: row.get(1)?,
+        owner: row.get(2)?,
+        name: row.get(3)?,
+        description: row.get(4)?,
+        created: row.get(5)?,
+        updated: row.get(6)?,
+        latest: row.get(7)?,
+    })
+}
+
+fn revision_row(row: &Row) -> rusqlite::Result<Revision> {
+    Ok(Revision {
+        revision: row.get(0)?,
+        definition: row.get(1)?,
+        changelog: row.get(2)?,
+        created: row.get(3)?,
+        created_by: row.get(4)?,
+    })
+}
+
+const MODPACK_COLUMNS: &str = "id, community, owner, name, description, created, updated, latest";
+const REVISION_COLUMNS: &str = "revision, definition, changelog, created, created_by";
 
 const USER_COLUMNS: &str = "users.id, users.username, users.state, users.created";
 const IDENTITY_COLUMNS: &str = "key, user_id, display, password_hash, verified";
@@ -481,21 +590,39 @@ impl Db {
     }
 
     pub fn create_token(&self, user_id: i64, hash: &str, name: &str) -> DbResult<()> {
+        self.create_scoped_token(user_id, hash, name, TokenScope::All)
+    }
+
+    pub fn create_scoped_token(&self, user_id: i64, hash: &str, name: &str, scope: TokenScope) -> DbResult<()> {
         self.conn().execute(
-            "INSERT INTO api_tokens (hash, user_id, name, created) VALUES (?1, ?2, ?3, ?4)",
-            params![hash, user_id, name, now()],
+            "INSERT INTO api_tokens (hash, user_id, name, created, scope) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![hash, user_id, name, now(), scope.as_str()],
         )?;
         Ok(())
     }
 
     pub fn tokens(&self, user_id: i64) -> DbResult<Vec<ApiToken>> {
         let conn = self.conn();
-        let mut stmt =
-            conn.prepare("SELECT id, name, created, last_used FROM api_tokens WHERE user_id = ?1 ORDER BY created")?;
+        let mut stmt = conn.prepare(
+            "SELECT id, name, created, last_used, scope FROM api_tokens WHERE user_id = ?1 ORDER BY created",
+        )?;
         stmt.query_map([user_id], |r| {
-            Ok(ApiToken { id: r.get(0)?, name: r.get(1)?, created: r.get(2)?, last_used: r.get(3)? })
+            Ok(ApiToken {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                created: r.get(2)?,
+                last_used: r.get(3)?,
+                scope: TokenScope::parse(&r.get::<_, String>(4)?),
+            })
         })?
         .collect()
+    }
+
+    pub fn token_scope(&self, hash: &str) -> DbResult<Option<TokenScope>> {
+        self.conn()
+            .query_row("SELECT scope FROM api_tokens WHERE hash = ?1", [hash], |r| r.get::<_, String>(0))
+            .optional()
+            .map(|s| s.map(|s| TokenScope::parse(&s)))
     }
 
     /// The token's owner, without recording the use.
@@ -709,6 +836,143 @@ impl Db {
         })?
         .collect()
     }
+
+    /// Stores a new revision of a modpack, creating the modpack for its first one. Returns the revision's number.
+    pub fn push_revision(&self, r: &NewRevision) -> Result<i64, PushError> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let now = now();
+        let found: Option<(i64, i64)> = tx
+            .query_row(
+                "SELECT id, latest FROM modpacks WHERE community = ?1 AND owner = ?2 AND name = ?3",
+                params![r.community, r.owner, r.name],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let (id, revision) = match (found, r.base) {
+            (None, None) => {
+                tx.execute(
+                    "INSERT INTO modpacks (community, owner, name, description, created, updated, latest) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?5, 1)",
+                    params![r.community, r.owner, r.name, r.description.unwrap_or(""), now],
+                )?;
+                (tx.last_insert_rowid(), 1)
+            }
+            (None, Some(_)) => return Err(PushError::Missing),
+            (Some((_, latest)), None) => return Err(PushError::Exists(latest)),
+            (Some((_, latest)), Some(base)) if base != latest => return Err(PushError::Stale(latest)),
+            (Some((id, latest)), Some(_)) => {
+                tx.execute(
+                    "UPDATE modpacks SET latest = ?2, updated = ?3, description = COALESCE(?4, description) WHERE id = ?1",
+                    params![id, latest + 1, now, r.description],
+                )?;
+                (id, latest + 1)
+            }
+        };
+        tx.execute(
+            "INSERT INTO modpack_revisions (modpack_id, revision, definition, changelog, created, created_by) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![id, revision, r.definition, r.changelog, now, r.created_by],
+        )?;
+        tx.commit()?;
+        Ok(revision)
+    }
+
+    pub fn modpack(&self, community: &str, owner: &str, name: &str) -> DbResult<Option<Modpack>> {
+        self.conn()
+            .query_row(
+                &format!("SELECT {MODPACK_COLUMNS} FROM modpacks WHERE community = ?1 AND owner = ?2 AND name = ?3"),
+                params![community, owner, name],
+                modpack_row,
+            )
+            .optional()
+    }
+
+    /// One page of a community's modpacks whose owner, name or description contains `q`, and how many match.
+    pub fn modpacks(
+        &self,
+        community: &str,
+        q: &str,
+        sort: ModpackSort,
+        offset: usize,
+        limit: usize,
+    ) -> DbResult<(usize, Vec<Modpack>)> {
+        let conn = self.conn();
+        let pattern = format!("%{}%", q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+        let filter = "community = ?1 AND (owner LIKE ?2 ESCAPE '\\' OR name LIKE ?2 ESCAPE '\\' \
+                      OR description LIKE ?2 ESCAPE '\\')";
+        let total: i64 = conn.query_row(
+            &format!("SELECT COUNT(*) FROM modpacks WHERE {filter}"),
+            params![community, pattern],
+            |r| r.get(0),
+        )?;
+        let order = match sort {
+            ModpackSort::Updated => "updated DESC, id DESC",
+            ModpackSort::Created => "created DESC, id DESC",
+            ModpackSort::Name => "name COLLATE NOCASE, owner COLLATE NOCASE",
+        };
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {MODPACK_COLUMNS} FROM modpacks WHERE {filter} ORDER BY {order} LIMIT ?3 OFFSET ?4"
+        ))?;
+        let rows = stmt
+            .query_map(params![community, pattern, limit as i64, offset as i64], modpack_row)?
+            .collect::<Result<_, _>>()?;
+        Ok((total as usize, rows))
+    }
+
+    pub fn modpack_count(&self, community: &str) -> DbResult<usize> {
+        self.conn()
+            .query_row("SELECT COUNT(*) FROM modpacks WHERE community = ?1", [community], |r| r.get::<_, i64>(0))
+            .map(|n| n as usize)
+    }
+
+    /// Every modpack of an owner, in any community.
+    pub fn modpacks_of(&self, owner: &str) -> DbResult<Vec<Modpack>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {MODPACK_COLUMNS} FROM modpacks WHERE owner = ?1 ORDER BY community, name COLLATE NOCASE"
+        ))?;
+        stmt.query_map([owner], modpack_row)?.collect()
+    }
+
+    /// Owners of any modpack, in lower case.
+    pub fn modpack_owners(&self) -> DbResult<Vec<String>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT DISTINCT lower(owner) FROM modpacks")?;
+        stmt.query_map([], |r| r.get(0))?.collect()
+    }
+
+    /// The newest revisions first.
+    pub fn revisions(&self, modpack_id: i64, offset: usize, limit: usize) -> DbResult<Vec<Revision>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {REVISION_COLUMNS} FROM modpack_revisions WHERE modpack_id = ?1 \
+             ORDER BY revision DESC LIMIT ?2 OFFSET ?3"
+        ))?;
+        stmt.query_map(params![modpack_id, limit as i64, offset as i64], revision_row)?.collect()
+    }
+
+    pub fn revision(&self, modpack_id: i64, revision: i64) -> DbResult<Option<Revision>> {
+        self.conn()
+            .query_row(
+                &format!("SELECT {REVISION_COLUMNS} FROM modpack_revisions WHERE modpack_id = ?1 AND revision = ?2"),
+                params![modpack_id, revision],
+                revision_row,
+            )
+            .optional()
+    }
+
+    /// Every stored definition, for finding the settings files still in use.
+    pub fn all_definitions(&self) -> DbResult<Vec<String>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT definition FROM modpack_revisions")?;
+        stmt.query_map([], |r| r.get(0))?.collect()
+    }
+
+    pub fn delete_modpack(&self, id: i64) -> DbResult<()> {
+        self.conn().execute("DELETE FROM modpacks WHERE id = ?1", [id])?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -739,6 +1003,61 @@ mod tests {
         let id = Db::open(&path).unwrap().create_account(&account("alice", "steam:1")).unwrap().id;
         let again = Db::open(&path).unwrap();
         assert_eq!(again.user(id).unwrap().unwrap().username, "alice");
+    }
+
+    #[test]
+    fn upgrades_a_schema_1_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("modhost.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(&format!("{SCHEMA} PRAGMA user_version = 1;")).unwrap();
+            conn.execute("INSERT INTO users (username, state, created) VALUES ('alice', 'active', 1)", []).unwrap();
+            conn.execute("INSERT INTO api_tokens (hash, user_id, name, created) VALUES ('h', 1, 'ci', 1)", []).unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        assert_eq!(db.tokens(1).unwrap()[0].scope, TokenScope::All, "old tokens keep every right");
+        assert_eq!(db.token_scope("h").unwrap(), Some(TokenScope::All));
+        assert_eq!(db.modpack_count("valheim").unwrap(), 0);
+        drop(db);
+        assert!(Db::open(&path).is_ok(), "opening again migrates nothing twice");
+
+        Connection::open(&path).unwrap().execute_batch("PRAGMA user_version = 3;").unwrap();
+        let err = Db::open(&path).err().unwrap();
+        assert!(err.contains("newer modhost (schema 3)"), "{err}");
+    }
+
+    #[test]
+    fn revisions_follow_their_base() {
+        let (_dir, db) = db();
+        let push = |base, definition| NewRevision {
+            community: "valheim",
+            owner: "Team",
+            name: "Pack",
+            base,
+            definition,
+            changelog: "",
+            description: None,
+            created_by: "alice",
+        };
+        assert_eq!(db.push_revision(&push(None, "{1}")).unwrap(), 1);
+        assert!(matches!(db.push_revision(&push(None, "{x}")), Err(PushError::Exists(1))));
+        assert_eq!(db.push_revision(&NewRevision { description: Some("Hi"), ..push(Some(1), "{2}") }).unwrap(), 2);
+        assert!(matches!(db.push_revision(&push(Some(1), "{x}")), Err(PushError::Stale(2))));
+        let other = NewRevision { name: "Other", ..push(Some(1), "{x}") };
+        assert!(matches!(db.push_revision(&other), Err(PushError::Missing)));
+
+        let pack = db.modpack("valheim", "team", "PACK").unwrap().expect("names match without case");
+        assert_eq!((pack.latest, pack.description.as_str(), pack.name.as_str()), (2, "Hi", "Pack"));
+        let revisions = db.revisions(pack.id, 0, 10).unwrap();
+        assert_eq!(revisions.iter().map(|r| r.revision).collect::<Vec<_>>(), [2, 1]);
+        assert_eq!(db.revision(pack.id, 1).unwrap().unwrap().definition, "{1}");
+        assert_eq!(db.modpacks("valheim", "pac", ModpackSort::Name, 0, 10).unwrap().0, 1);
+        assert_eq!(db.modpacks("valheim", "%", ModpackSort::Name, 0, 10).unwrap().0, 0, "LIKE wildcards are literal");
+        assert_eq!(db.modpack_owners().unwrap(), ["team"]);
+
+        db.delete_modpack(pack.id).unwrap();
+        assert!(db.revision(pack.id, 1).unwrap().is_none(), "revisions go with their modpack");
     }
 
     #[test]

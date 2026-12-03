@@ -16,7 +16,7 @@ use crate::db::Db;
 use crate::email::Mailer;
 use crate::index::{Index, Scanner, download_key};
 use crate::urls::Urls;
-use crate::{account, admin, auth, pages, strata, upload, v1, v2};
+use crate::{account, admin, app_auth, auth, modpack_pages, modpacks, pages, strata, upload, v1, v2};
 
 pub struct AppState {
     pub config: Arc<Config>,
@@ -32,6 +32,7 @@ pub struct AppState {
     pub endpoints: Endpoints,
     pub limiter: RateLimiter,
     pub auth_starts: Mutex<HashMap<String, AuthStart>>,
+    pub app_codes: Mutex<app_auth::AppCodes>,
     pub strata: Mutex<strata::ReleaseCache>,
 }
 
@@ -78,6 +79,7 @@ impl AppState {
             endpoints: services.endpoints,
             limiter: RateLimiter::default(),
             auth_starts: Mutex::new(HashMap::new()),
+            app_codes: Mutex::new(HashMap::new()),
             strata: Mutex::new(strata::load_cache(&config)),
             config,
             urls,
@@ -155,6 +157,9 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(pages::routes())
         .merge(v1::routes())
         .merge(v2::routes())
+        .merge(modpacks::routes())
+        .merge(modpack_pages::routes())
+        .merge(app_auth::routes())
         .merge(auth::routes())
         .merge(account::routes())
         .merge(admin::routes())

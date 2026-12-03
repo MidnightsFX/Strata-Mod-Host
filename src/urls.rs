@@ -41,6 +41,22 @@ impl Urls {
         format!("{}/c/{c}/p/{owner}/{name}/", self.base)
     }
 
+    pub fn modpacks_page(&self, c: &str) -> String {
+        format!("{}/c/{c}/modpacks/", self.base)
+    }
+
+    pub fn modpack_page(&self, c: &str, owner: &str, name: &str) -> String {
+        format!("{}/c/{c}/modpacks/{owner}/{name}/", self.base)
+    }
+
+    pub fn modpack_api(&self, c: &str, owner: &str, name: &str) -> String {
+        format!("{}/modpacks/{owner}/{name}", self.community_api(c))
+    }
+
+    pub fn modpack_revisions(&self, c: &str, owner: &str, name: &str) -> String {
+        format!("{}/revisions", self.modpack_api(c, owner, name))
+    }
+
     pub fn listing_index(&self, c: &str) -> String {
         format!("{}/c/{c}/api/v1/package-listing-index/", self.base)
     }
