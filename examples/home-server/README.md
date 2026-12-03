@@ -3,7 +3,7 @@
 This folder runs modhost on the internet from a server on a home network, where the public
 address can change and the domain's DNS is on Cloudflare. Three containers:
 
-- **modhost**, built from this repository. It publishes no port. Only Caddy reaches it.
+- **modhost**, the latest release image. It publishes no port. Only Caddy reaches it.
 - **caddy** answers on ports 80 and 443 and passes requests on to modhost. It gets a Let's Encrypt
   certificate for `MODHOST_DOMAIN` and renews it by itself. It proves it owns the name with a DNS
   record set through the Cloudflare API, so this works while Cloudflare proxies the name, and
@@ -56,7 +56,7 @@ docker compose logs caddy | grep "certificate obtained"
 curl -I https://mods.example.com/
 ```
 
-To update modhost later: `git pull`, then `docker compose up -d --build`.
+To update modhost later: `docker compose pull modhost`, then `docker compose up -d`.
 
 ## Notes
 

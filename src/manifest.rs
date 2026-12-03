@@ -1,4 +1,4 @@
-//! `manifest.json` validation, following Thunderstore's manifest-v1 rules plus two optional
+//! `manifest.json` validation, following the usual manifest-v1 rules plus two optional
 //! fields of this server: `incompatibilities` and `load_priority`.
 
 use std::collections::HashSet;

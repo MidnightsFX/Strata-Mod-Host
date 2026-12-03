@@ -1,4 +1,5 @@
 /target
+/dist
 /packages
 /data
 # The real config can hold publish tokens.

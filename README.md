@@ -10,28 +10,41 @@ One binary for Windows and Linux, or a Docker image.
 
 ### Manually
 
-Needs [Rust](https://rustup.rs).
+Download the installer for your system from the
+[latest release](https://github.com/MidnightsFX/PrivateModHost/releases/latest):
 
-```sh
-git clone https://github.com/MidnightsFX/PrivateModHost.git
-cd PrivateModHost
-cargo build --release
-./target/release/modhost
-```
+- **Windows:** run `modhost-<version>-windows-x64-setup.exe`, then start **ModHost** from the Start menu.
+- **Debian or Ubuntu:** `sudo apt install ./modhost_<version>_amd64.deb`, then run `modhost`.
+- **Other Linux:** extract `modhost-<version>-linux-x64.tar.gz` and run `./modhost`.
 
 Put package zips in a folder per game under `packages/` (for example `packages/valheim/`) and open
-http://localhost:8080. To change settings, copy [modhost.example.yaml](modhost.example.yaml) to `modhost.yaml`.
+http://localhost:8080. `packages/` is in the folder ModHost runs in: on Windows, open it from the Start menu with
+**ModHost folder**. To change settings, copy [modhost.example.yaml](modhost.example.yaml) to `modhost.yaml` there.
 
 ### Docker Compose
 
-```sh
-git clone https://github.com/MidnightsFX/PrivateModHost.git
-cd PrivateModHost/examples/compose
-docker compose up -d --build
+Save this as `compose.yaml`:
+
+```yaml
+services:
+  modhost:
+    image: ghcr.io/midnightsfx/privatemodhost:latest
+    ports: ["8080:8080"]
+    volumes:
+      - ./packages:/packages
+      - data:/data
+    restart: unless-stopped
+volumes:
+  data:
 ```
 
-Put package zips in `examples/compose/packages/valheim/` and open http://localhost:8080. Settings are in
-`examples/compose/modhost.yaml`.
+```sh
+mkdir -p packages/valheim
+docker compose up -d
+```
+
+Put package zips in `packages/valheim/` and open http://localhost:8080. [examples/compose](examples/compose) adds a
+config file and sign-in settings.
 
 ## Documentation
 
@@ -42,6 +55,7 @@ Put package zips in `examples/compose/packages/valheim/` and open http://localho
 - [Docker](docs/docker.md): the image, the Compose example and running on the internet
 - [Home server](examples/home-server/README.md): hosting publicly from a home network with Caddy and Cloudflare
 - [API](docs/api.md): the v1 listing, the v2 API, publishing and modpacks
+- [Building and releasing](docs/building.md): building from source, and how a release is published
 
 ### Adding a game
 

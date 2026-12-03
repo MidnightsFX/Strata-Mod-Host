@@ -1,14 +1,14 @@
 # Run from this folder:
 #
-#   docker compose up -d --build
+#   docker compose up -d
 #
 # Then open http://localhost:8080. Zips dropped into packages/valheim/ are listed within 30 seconds.
 name: modhost
 
 services:
   modhost:
-    build: ../..
-    image: steam-modhost
+    # The latest release. To run this checkout instead, replace it with build: ../..
+    image: ghcr.io/midnightsfx/privatemodhost:latest
     ports:
       - "8080:8080"
     environment:

@@ -1,4 +1,4 @@
-//! Reading one Thunderstore-format package zip.
+//! Reading one mod package zip.
 
 use std::fs::File;
 use std::io::{BufReader, Read, Seek};
@@ -105,7 +105,7 @@ pub fn png_size(b: &[u8]) -> Option<(u32, u32)> {
     Some((w, h))
 }
 
-/// The owner comes from a file named like Thunderstore's downloads (`Owner-Name-1.2.3.zip`),
+/// The owner comes from a file named like a mod download (`Owner-Name-1.2.3.zip`),
 /// otherwise from `fallback` (the community's `default_owner`, or the publisher's team).
 pub fn resolve_owner(file_name: Option<&str>, manifest: &Manifest, fallback: Option<&str>) -> Result<String, String> {
     let stem = file_name.and_then(|f| {

@@ -6,8 +6,7 @@ name: modhost-home
 
 services:
   modhost:
-    build: ../..
-    image: steam-modhost
+    image: ghcr.io/midnightsfx/privatemodhost:latest
     environment:
       MODHOST_PUBLIC_URL: https://${MODHOST_DOMAIN:?set MODHOST_DOMAIN in .env}
       MODHOST_STEAM_API_KEY: ${MODHOST_STEAM_API_KEY:-}

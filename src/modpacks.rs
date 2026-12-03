@@ -1,5 +1,5 @@
-//! Modpacks: numbered revisions of a list of mods (on this server, Thunderstore, Hexium, another server with
-//! Thunderstore's API, or Nexus Mods, each at an exact version) and of config files. Strata subscribes a profile to
+//! Modpacks: numbered revisions of a list of mods (on this server, another mod server, or one of the sources every
+//! client knows, each at an exact version) and of config files. Strata subscribes a profile to
 //! one and applies each new revision, removals included; an author's Strata pushes a revision whenever their
 //! profile changes. Config files are stored once by their sha256 (`<data_dir>/blobs/`), so a push uploads only the
 //! files that changed and a subscriber downloads only those.
@@ -41,7 +41,7 @@ const MAX_MODS: usize = 1000;
 const MAX_FILES: usize = 2000;
 pub const MAX_FILE: usize = 8 << 20;
 const MAX_TOTAL: u64 = 64 << 20;
-/// Thunderstore's limit for a package description.
+/// The manifest's limit for a package description.
 const MAX_DESCRIPTION: usize = 250;
 const MAX_CHANGELOG: usize = 10_000;
 const MAX_PER_PAGE: usize = 100;
@@ -73,7 +73,7 @@ pub struct Source {
 #[serde(deny_unknown_fields)]
 pub struct ModRef {
     pub source: String,
-    /// `Owner-Name`; for Nexus Mods, the folder the mod is installed in.
+    /// `Owner-Name`; for the `nexus` source, the folder the mod is installed in.
     pub name: String,
     pub version: String,
     pub enabled: bool,
@@ -90,7 +90,7 @@ impl ModRef {
         self.source == "nexus"
     }
 
-    /// What identifies the mod across revisions: its name, or a Nexus mod's id (its folder name can change).
+    /// What identifies the mod across revisions: its name, or a `nexus` mod's id (its folder name can change).
     pub fn key(&self) -> String {
         match self.mod_id {
             Some(id) if self.is_nexus() => format!("nexus:{id}"),
@@ -195,14 +195,14 @@ pub fn validate(d: &Definition, community: &str, own_origin: &str) -> Result<(),
         }
         if m.is_nexus() {
             if m.mod_id.is_none() || m.file_id.is_none() {
-                return Err(format!("the Nexus mod {} needs its mod_id and file_id", m.name));
+                return Err(format!("the nexus mod {} needs its mod_id and file_id", m.name));
             }
             if !plain_text(&m.name, 128) || m.name.contains(['/', '\\']) {
                 return Err(format!("{:?} is not a usable folder name", m.name));
             }
         } else {
             if m.mod_id.is_some() || m.file_id.is_some() {
-                return Err(format!("{}: mod_id and file_id are for Nexus mods only", m.name));
+                return Err(format!("{}: mod_id and file_id are for nexus mods only", m.name));
             }
             let parts = m.name.rsplit_once('-');
             if !parts.is_some_and(|(owner, name)| is_name(owner) && is_name(name)) {
@@ -682,7 +682,7 @@ pub(crate) mod tests {
         json!({"format": 1, "community": "valheim", "sources": [], "mods": mods, "config": config})
     }
 
-    pub fn thunderstore(name: &str, version: &str) -> Value {
+    pub fn listed_mod(name: &str, version: &str) -> Value {
         json!({"source": "thunderstore", "name": name, "version": version, "enabled": true})
     }
 
@@ -714,7 +714,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn pushes_create_then_follow_their_base() {
         let s = server().await;
-        let v1 = definition(json!([thunderstore("Team-Old", "1.0.0")]), json!([]));
+        let v1 = definition(json!([listed_mod("Team-Old", "1.0.0")]), json!([]));
         let first = push(&s, None, v1.clone()).await;
         assert_eq!(first.status, StatusCode::CREATED, "{}", first.text());
         assert_eq!(first.json()["revision"], 1);
@@ -722,7 +722,7 @@ pub(crate) mod tests {
 
         let again = push(&s, None, v1.clone()).await;
         assert_eq!((again.status, again.json()["latest"].clone()), (StatusCode::CONFLICT, json!(1)));
-        let v2 = definition(json!([thunderstore("Team-Old", "1.0.0"), thunderstore("Other-Mod", "2.0.0")]), json!([]));
+        let v2 = definition(json!([listed_mod("Team-Old", "1.0.0"), listed_mod("Other-Mod", "2.0.0")]), json!([]));
         assert_eq!(push(&s, Some(1), v2.clone()).await.json()["revision"], 2);
         let stale = push(&s, Some(1), v1.clone()).await;
         assert_eq!((stale.status, stale.json()["latest"].clone()), (StatusCode::CONFLICT, json!(2)));
@@ -742,7 +742,7 @@ pub(crate) mod tests {
         assert_eq!(summary["latest"]["created_by"], "publisher team");
         assert_eq!(summary["latest"]["changelog"], "notes");
         let r1 = s.get(&format!("{PACK}/revisions/1")).await.json();
-        assert_eq!(r1["definition"], definition(json!([thunderstore("Team-Old", "1.0.0")]), json!([])));
+        assert_eq!(r1["definition"], definition(json!([listed_mod("Team-Old", "1.0.0")]), json!([])));
         assert_eq!(r1["owner"], "Team");
         let listed = s.get(&format!("{PACK}/revisions")).await.json();
         assert_eq!(
@@ -850,11 +850,8 @@ pub(crate) mod tests {
                 definition(json!([{"source": "mine", "name": "A-B", "version": "1", "enabled": true}]), json!([])),
                 "does not list",
             ),
-            (definition(json!([thunderstore("NoOwner", "1.0.0")]), json!([])), "Owner-Name"),
-            (
-                definition(json!([thunderstore("A-B", "1.0.0"), thunderstore("a-b", "2.0.0")]), json!([])),
-                "listed twice",
-            ),
+            (definition(json!([listed_mod("NoOwner", "1.0.0")]), json!([])), "Owner-Name"),
+            (definition(json!([listed_mod("A-B", "1.0.0"), listed_mod("a-b", "2.0.0")]), json!([])), "listed twice"),
             (
                 definition(json!([{"source": "nexus", "name": "Mod", "version": "1", "enabled": true}]), json!([])),
                 "mod_id",
@@ -953,10 +950,10 @@ pub(crate) mod tests {
         let off = json!({"source": "thunderstore", "name": "A-Off", "version": "1", "enabled": false});
         let old = def(definition(
             json!([
-                thunderstore("A-Same", "1"),
-                thunderstore("A-Gone", "1"),
-                thunderstore("A-Up", "1"),
-                thunderstore("A-Off", "1"),
+                listed_mod("A-Same", "1"),
+                listed_mod("A-Gone", "1"),
+                listed_mod("A-Up", "1"),
+                listed_mod("A-Off", "1"),
                 nexus(1)
             ]),
             json!([
@@ -966,7 +963,7 @@ pub(crate) mod tests {
             ]),
         ));
         let new = def(definition(
-            json!([thunderstore("A-Same", "1"), thunderstore("A-Up", "2"), off, thunderstore("A-New", "1"), nexus(2)]),
+            json!([listed_mod("A-Same", "1"), listed_mod("A-Up", "2"), off, listed_mod("A-New", "1"), nexus(2)]),
             json!([
                 file("BepInEx/config/same.cfg", b"1"),
                 file("BepInEx/config/edit.cfg", b"2"),

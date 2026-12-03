@@ -20,8 +20,8 @@ use crate::config::Config;
 use crate::pages::{self, human_size};
 use crate::server::{AppState, lock, write_atomic};
 
-/// The communities Strata installs from mod servers. Strata names them by their Thunderstore
-/// community id, so a link for any other community would only get an error from it.
+/// The communities Strata installs from mod servers. Strata names them by community id
+/// (`valheim`), so a link for any other community would only get an error from it.
 const COMMUNITIES: &[&str] = &["valheim"];
 /// Unauthenticated GitHub API calls are limited to 60 an hour, and answers to a matching ETag do
 /// not count, so hourly checks leave room for other software on the same address.

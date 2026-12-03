@@ -379,7 +379,7 @@ mod tests {
     use crate::config::Publisher;
     use crate::db::{TokenScope, UserState};
     use crate::index::sha256_hex;
-    use crate::modpacks::tests::{TOKEN, definition, file, push, push_as, put_blob, server, thunderstore};
+    use crate::modpacks::tests::{TOKEN, definition, file, listed_mod, push, push_as, put_blob, server};
     use crate::testutil::*;
 
     #[tokio::test]
@@ -393,10 +393,10 @@ mod tests {
             put_blob(&s, TOKEN, &sha256_hex(bytes), bytes.clone()).await;
         }
         let mut r1 =
-            definition(json!([mine, thunderstore("A-B", "1"), ui]), json!([file("BepInEx/config/a.cfg", &cfg1)]));
+            definition(json!([mine, listed_mod("A-B", "1"), ui]), json!([file("BepInEx/config/a.cfg", &cfg1)]));
         r1["sources"] = json!([own]);
         assert_eq!(push(&s, None, r1.clone()).await.status, StatusCode::CREATED);
-        let mut r2 = definition(json!([mine, thunderstore("A-B", "2")]), json!([file("BepInEx/config/a.cfg", &cfg2)]));
+        let mut r2 = definition(json!([mine, listed_mod("A-B", "2")]), json!([file("BepInEx/config/a.cfg", &cfg2)]));
         r2["sources"] = json!([own]);
         assert_eq!(push(&s, Some(1), r2).await.status, StatusCode::CREATED);
 

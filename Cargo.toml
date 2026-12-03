@@ -39,6 +39,17 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = "1"
 zip = { version = "9", default-features = false, features = ["deflate", "deflate64"] }
 
+[package.metadata.deb]
+name = "modhost"
+maintainer = "MidnightsFX"
+section = "net"
+revision = ""
+extended-description = "Serves mod package zips, one folder per game, to mod managers, with a browsable site, an API, modpacks, and optional sign-in, teams and uploads."
+assets = [
+    ["target/release/modhost", "usr/bin/", "755"],
+    ["modhost.example.yaml", "usr/share/doc/modhost/", "644"],
+]
+
 [profile.release]
 strip = true
 

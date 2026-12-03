@@ -1,12 +1,13 @@
 # Running and configuring
 
 ```sh
-./target/release/modhost                       # reads ./modhost.yaml if it exists
-./target/release/modhost --config path/to/modhost.yaml
+modhost                                  # reads ./modhost.yaml if it exists
+modhost --config path/to/modhost.yaml
 ```
 
-With no config it serves `./packages` on 127.0.0.1:8080 and keeps download counts and the accounts database in
-`./data`. To change settings, copy [modhost.example.yaml](../modhost.example.yaml) to `modhost.yaml`; it lists every
+modhost works in the folder it starts in. The Windows installer's Start menu entry starts it in the install folder,
+`%LOCALAPPDATA%\Programs\ModHost`. With no config it serves `./packages` on 127.0.0.1:8080 and keeps download counts
+and the accounts database in `./data`. To change settings, copy [modhost.example.yaml](../modhost.example.yaml) to `modhost.yaml`; it lists every
 setting with its default.
 
 ## Environment variables

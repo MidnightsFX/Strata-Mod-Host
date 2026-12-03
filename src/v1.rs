@@ -1,7 +1,7 @@
-//! Thunderstore's v1 package listing in its exact shape, so any Thunderstore client can read a
-//! community: a gzipped index of chunk URLs, gzipped chunks, and the plain `/api/v1/package/` list.
-//! Like Thunderstore, the gzip bytes are the body itself (`application/octet-stream`), not a
-//! `Content-Encoding`.
+//! The v1 package listing in its exact standard shape, so any mod manager that reads v1 listings can
+//! read a community: a gzipped index of chunk URLs, gzipped chunks, and the plain `/api/v1/package/`
+//! list. As those mod managers expect, the gzip bytes are the body itself (`application/octet-stream`),
+//! not a `Content-Encoding`.
 
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -211,9 +211,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn listing_matches_thunderstore_shape() {
-        let fixture: Value =
-            serde_json::from_str(include_str!("../tests/fixtures/thunderstore_v1_sample.json")).unwrap();
+    async fn listing_matches_reference_shape() {
+        let fixture: Value = serde_json::from_str(include_str!("../tests/fixtures/v1_listing_sample.json")).unwrap();
         let server = TestServer::new(
             |_| {},
             &[
@@ -237,7 +236,7 @@ mod tests {
         for (key, types) in &our_types {
             assert!(
                 types.is_subset(&their_types[key]),
-                "package.{key}: ours {types:?}, Thunderstore {:?}",
+                "package.{key}: ours {types:?}, reference {:?}",
                 their_types[key]
             );
         }
@@ -251,7 +250,7 @@ mod tests {
         for (key, types) in &our_types {
             assert!(
                 types.is_subset(&their_types[key]),
-                "version.{key}: ours {types:?}, Thunderstore {:?}",
+                "version.{key}: ours {types:?}, reference {:?}",
                 their_types[key]
             );
         }

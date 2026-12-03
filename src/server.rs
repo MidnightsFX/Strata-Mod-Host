@@ -169,7 +169,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .with_state(state)
 }
 
-/// Thunderstore's URLs end in `/`, and Django redirects the slashless form; so does this server.
+/// Listing URLs end in `/`, and Django-served listings redirect the slashless form; so does this server.
 async fn fallback(
     State(state): State<Arc<AppState>>,
     MaybeViewer(viewer): MaybeViewer,

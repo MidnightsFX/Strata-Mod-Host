@@ -444,7 +444,7 @@ On success the server answers `201 Created` with the published versions and the 
 
 A modpack is a numbered series of revisions of one **definition**: the mods of a profile, each at an exact version and
 from a named source, and the profile's settings files. A revision holds references, not mod files, so a pack can list
-mods from Thunderstore, Hexium, Nexus Mods, this server or another one. Strata turns a profile into a modpack, pushes a
+mods from this server, another mod server, or a source every client knows. Strata turns a profile into a modpack, pushes a
 new revision whenever the author changes that profile, and keeps subscribers' profiles in step: mods a new revision
 adds are installed, mods it drops are removed, and settings the subscriber changed themselves are kept unless the
 author changed the same setting.
@@ -481,15 +481,15 @@ Modpacks belong to an owner (a team), like packages, and live in a community. Th
 | `community` | the community the pack is pushed to |
 | `sources` | mod sources other than `thunderstore`, `hexium` and `nexus`, which every client knows. `id` (`a-z`, `0-9`, `-`) only names the source inside this definition; clients recognise it by `listing_url`. URLs are https, or plain http for this server or `localhost` |
 | `mods[].source` | `thunderstore`, `hexium`, `nexus`, or an id from `sources` |
-| `mods[].name` | `Owner-Name`; for Nexus Mods, the folder the mod installs into |
-| `mods[].version` | the exact version (for Nexus Mods, the file's version text) |
+| `mods[].name` | `Owner-Name`; for `nexus`, the folder the mod installs into |
+| `mods[].version` | the exact version (for `nexus`, the file's version text) |
 | `mods[].enabled` | whether the mod is switched on |
-| `mods[].mod_id`, `file_id` | Nexus Mods only: the mod and the exact file |
+| `mods[].mod_id`, `file_id` | `nexus` only: the mod and the exact file |
 | `mods[].display_name` | optional, shown instead of `name` |
 | `config[].path` | under `BepInEx/config/`, with `/`, ending in `.cfg`, `.yml`, `.yaml`, `.json`, `.txt` or `.ini` |
 | `config[].sha256`, `size` | the file's content, stored once under that hash (see [Config files](#config-files)) |
 
-A definition holds at most 1000 mods (each once: by name, or a Nexus mod by `mod_id`) and 2000 settings files of at
+A definition holds at most 1000 mods (each once: by name, or a `nexus` mod by `mod_id`) and 2000 settings files of at
 most 8 MiB each and 64 MiB together. Unknown fields are refused, so a definition is stored exactly as it was checked.
 
 ### Reading modpacks

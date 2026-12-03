@@ -197,7 +197,7 @@ pub fn download_key(community: &str, full_name: &str) -> String {
     format!("{community}/{full_name}")
 }
 
-/// Category slugs the way Django's `slugify` makes them, so they match Thunderstore's.
+/// Category slugs the way Django's `slugify` makes them, so they match the slugs mod managers already know.
 pub fn slugify(name: &str) -> String {
     let mut slug = String::new();
     let mut pending_dash = false;
@@ -501,7 +501,7 @@ fn categories(cfg: Option<&CommunityConfig>, packages: &[Package]) -> Vec<Catego
         .collect()
 }
 
-/// Thunderstore's ids are random v4 UUIDs. These are derived from the name so they survive restarts.
+/// Listing ids are usually random v4 UUIDs. These are derived from the name so they survive restarts.
 fn stable_uuid(community: &str, full_name: &str) -> Uuid {
     let digest = Sha256::digest(format!("{community}/{full_name}").as_bytes());
     let mut bytes = [0u8; 16];
@@ -558,7 +558,7 @@ mod tests {
     use crate::testutil::*;
 
     #[test]
-    fn slugs_match_thunderstore() {
+    fn slugs_match_django() {
         assert_eq!(slugify("Hildir's Request Update"), "hildirs-request-update");
         assert_eq!(slugify("Client-side"), "client-side");
         assert_eq!(slugify("  NPCs  "), "npcs");
@@ -567,7 +567,7 @@ mod tests {
     }
 
     #[test]
-    fn dates_use_thunderstore_formats() {
+    fn dates_use_listing_formats() {
         let t: DateTime<Utc> = "2021-02-14T18:07:34.498403Z".parse().unwrap();
         assert_eq!(v1_date(t), "2021-02-14T18:07:34.498403+00:00");
         assert_eq!(api_date(t), "2021-02-14T18:07:34.498403Z");
