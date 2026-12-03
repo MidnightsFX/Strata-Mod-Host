@@ -93,35 +93,34 @@ async fn list_page(
     };
 
     let body = html! {
-        (strata::buttons(&state, Some(&community.id)))
-        h1 { (community.name) " modpacks" }
+        (pages::community_hero(&state, community))
         (tabs(&state, community, Tab::Modpacks))
         p.muted {
             "A modpack is a list of mods at exact versions, with their settings. Subscribe in Strata and it keeps your "
             "profile in step with the pack: new mods are installed, dropped ones removed, and your own changes kept. "
             (pages::docs_link(&state, "#modpacks", "Publishing modpacks"))
         }
-        form.search method="get" action=(state.urls.modpacks_page(&c)) {
-            input type="search" name="q" value=(query.q) placeholder="Search modpacks" aria-label="Search modpacks";
-            select name="sort" aria-label="Sort" {
-                @for (key, label, _) in SORTS {
-                    option value=(key) selected[key == *sort_key] { (label) }
+        div.toolbar {
+            form.search method="get" action=(state.urls.modpacks_page(&c)) {
+                input type="search" name="q" value=(query.q) placeholder="Search modpacks" aria-label="Search modpacks";
+                select name="sort" aria-label="Sort" onchange="this.form.requestSubmit()" {
+                    @for (key, label, _) in SORTS {
+                        option value=(key) selected[key == *sort_key] { (label) }
+                    }
                 }
+                button type="submit" { "Search" }
             }
-            button type="submit" { "Search" }
         }
         p.muted { (total) @if total == 1 { " modpack" } @else { " modpacks" } }
-        ul.packages {
+        ul.modpacks {
             @for p in &packs {
-                li.package {
-                    div {
-                        h3 {
-                            a href=(state.urls.modpack_page(&c, &p.owner, &p.name)) { (p.name) }
-                            " " span.muted { "by " (p.owner) }
-                        }
-                        @if !p.description.is_empty() { p { (p.description) } }
-                        p.meta { "revision " (p.latest) " · updated " (date(p.updated)) }
+                li {
+                    h3 {
+                        a href=(state.urls.modpack_page(&c, &p.owner, &p.name)) { (p.name) }
+                        " " span.muted { "by " (p.owner) }
                     }
+                    @if !p.description.is_empty() { p { (p.description) } }
+                    p.meta { "Revision " (p.latest) " · updated " (date(p.updated)) }
                 }
             }
         }
@@ -228,14 +227,16 @@ async fn modpack_page(
     let total_size: u64 = latest.config.iter().map(|f| f.size).sum();
 
     let body = html! {
-        p.crumbs {
+        nav.crumbs {
             a href=(state.urls.community_page(&c)) { (community.name) } " › "
-            a href=(state.urls.modpacks_page(&c)) { "Modpacks" }
+            a href=(state.urls.modpacks_page(&c)) { "Modpacks" } " › "
+            span { (pack.name) }
         }
-        div.package-head {
+        header.pkg-head {
             div {
-                h1 { (pack.name) " " span.muted { "by " (pack.owner) } }
-                @if !pack.description.is_empty() { p { (pack.description) } }
+                h1 { (pack.name) }
+                p.by { "by " (pack.owner) }
+                @if !pack.description.is_empty() { p.desc { (pack.description) } }
                 p.actions {
                     @if strata::supports(&c) {
                         a.button href=(strata::modpack_link(&state, &c, &pack.owner, &pack.name))
@@ -401,9 +402,9 @@ mod tests {
         assert_eq!(push(&s, Some(1), r2).await.status, StatusCode::CREATED);
 
         let list = s.get("/c/valheim/modpacks/").await.text();
-        assert!(list.contains(">Pack</a>") && list.contains("revision 2"), "{list}");
+        assert!(list.contains(">Pack</a>") && list.contains("Revision 2"), "{list}");
         assert!(s.get("/c/valheim/").await.text().contains("Modpacks (1)"));
-        assert!(s.get("/").await.text().contains("1 modpacks"));
+        assert!(s.get("/").await.text().contains("1<span class=\"sr\"> Modpacks</span>"));
         assert!(s.get("/c/valheim/modpacks/?q=nothing").await.text().contains("0 modpacks"));
 
         let page = s.get("/c/valheim/modpacks/Team/Pack/").await.text();

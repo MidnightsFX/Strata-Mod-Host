@@ -334,6 +334,8 @@ pub struct Endpoints {
     pub github: oauth::OAuthEndpoints,
     /// GitHub's REST API, where Strata's latest release is looked up.
     pub github_api: String,
+    /// Where game art comes from.
+    pub steam_cdn: String,
 }
 
 impl Default for Endpoints {
@@ -352,6 +354,7 @@ impl Default for Endpoints {
                 user: "https://api.github.com/user".into(),
             },
             github_api: "https://api.github.com".into(),
+            steam_cdn: "https://cdn.cloudflare.steamstatic.com".into(),
         }
     }
 }

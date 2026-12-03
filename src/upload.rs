@@ -38,14 +38,7 @@ async fn choose_community(State(state): State<Arc<AppState>>, MaybeViewer(viewer
     let body = html! {
         h1 { "Upload" }
         p { "Choose the community to upload to." }
-        ul.cards {
-            @for c in &index.communities {
-                li.card {
-                    h2 { a href=(state.urls.path(&format!("/c/{}/upload/", c.id))) { (c.name) } }
-                    p.muted { (c.packages.len()) " packages" }
-                }
-            }
-        }
+        (pages::game_cards(&state, &index.communities, |c| state.urls.path(&format!("/c/{}/upload/", c.id))))
     };
     pages::private_page(&state, Some(&viewer), "Upload", body)
 }
@@ -53,7 +46,7 @@ async fn choose_community(State(state): State<Arc<AppState>>, MaybeViewer(viewer
 fn form_page(state: &AppState, viewer: &Viewer, c: &str, name: &str, error: Option<&ApiError>) -> Response {
     let teams = viewer.team_names();
     let body = html! {
-        p.crumbs { a href=(state.urls.community_page(c)) { (name) } }
+        nav.crumbs { a href=(state.urls.community_page(c)) { (name) } }
         h1 { "Upload to " (name) }
         @if let Some(e) = error {
             div.error {
@@ -175,7 +168,7 @@ async fn upload(
         Err(e) => return again(e),
     };
     let body = html! {
-        p.crumbs { a href=(state.urls.community_page(&c)) { (community.name) } }
+        nav.crumbs { a href=(state.urls.community_page(&c)) { (community.name) } }
         h1 { "Published" }
         @if !outcome.published.is_empty() {
             ul {
@@ -219,6 +212,8 @@ mod tests {
         let s = server().await;
         let me = s.account("me", UserState::Active);
         s.state.db.create_team("Mine", me.user_id).unwrap();
+        let choose = s.get_as("/upload/", &me).await.text();
+        assert!(choose.contains("href=\"http://modhost.test/c/valheim/upload/\">Valheim</a>"), "{choose}");
         let page = s.get_as("/c/valheim/upload/", &me).await;
         assert_eq!(page.status, 200);
         assert!(page.text().contains("<option value=\"Mine\">"), "{}", page.text());

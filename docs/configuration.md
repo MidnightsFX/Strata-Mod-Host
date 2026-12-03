@@ -35,9 +35,9 @@ set `docs_url`; `docs_url: ""` removes the link.
 
 | Page | Contents |
 | --- | --- |
-| `/` | the Strata buttons, the communities and the URLs to add them to a mod manager |
-| `/c/{community}/` | the Strata buttons, packages with search, category filter, sort, paging, and the skipped files |
-| `/c/{community}/p/{owner}/{name}/` | the README, linked dependencies, incompatibilities, load priority, the changelog and every version with download links |
+| `/` | the Strata buttons, and each community as its game's cover art with package and download counts |
+| `/c/{community}/` | the game's art and the Strata buttons, packages as cards with search, category filter, sort and paging, the URLs to add the community to a mod manager, and the skipped files |
+| `/c/{community}/p/{owner}/{name}/` | the README, changelog and versions with download links in tabs, beside the download button, numbers, linked dependencies, incompatibilities and load priority |
 | `/signin/`, `/signup/`, `/forgot/` | signing in, creating a password account, resetting a password |
 | `/account/` | username, sign-in methods, email and password, teams and API tokens |
 | `/teams/{name}/` | a team's members and packages |
@@ -46,3 +46,19 @@ set `docs_url`; `docs_url: ""` removes the link.
 | `/strata/` | Strata's downloads, and how to add the server to Strata by hand |
 
 README and changelog markdown comes from uploaded packages, so it is sanitized before rendering.
+
+## Game art
+
+Community pages show the game's cover and banner art from Steam. The server downloads each image once, keeps it in
+`data_dir/art/` and serves it itself, so visitors' browsers never contact Steam. Valheim, Lethal Company, Risk of Rain
+2, Dyson Sphere Program, H3VR, GTFO, Content Warning, R.E.P.O., Inscryption, RimWorld and Subnautica are known by their
+usual community id. For another game, set its Steam app id (the number in its store page's URL):
+
+```yaml
+communities:
+  - identifier: my-game
+    name: My Game
+    steam_app_id: 1234560
+```
+
+A community without art shows its initial instead. A failed download is tried again after six hours.

@@ -7,6 +7,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
+use chrono::{DateTime, Utc};
 use maud::{DOCTYPE, Markup, PreEscaped, html};
 use pulldown_cmark::{Options, Parser};
 use serde::Deserialize;
@@ -15,7 +16,7 @@ use crate::auth::{MaybeViewer, Viewer, csrf_field};
 use crate::index::{Community, Package, Search, Sort, sha256_hex};
 use crate::manifest::PackageRef;
 use crate::server::AppState;
-use crate::{modpack_pages, strata};
+use crate::{art, modpack_pages, strata};
 
 const PAGE_SIZE: usize = 50;
 const STYLE: &str = include_str!("../static/style.css");
@@ -120,31 +121,154 @@ pub fn render_markdown(markdown: &str) -> String {
     ammonia::clean(&html)
 }
 
+#[derive(Clone, Copy)]
+pub enum Icon {
+    Package,
+    Download,
+    Modpack,
+    Clock,
+    Version,
+    Size,
+    Calendar,
+    Globe,
+    Heart,
+}
+
+pub fn icon(icon: Icon) -> Markup {
+    let paths = match icon {
+        Icon::Package => "M3 7.5 12 3l9 4.5v9L12 21l-9-4.5zM3 7.5 12 12l9-4.5M12 12v9",
+        Icon::Download => "M12 4v11m-5-5 5 5 5-5M5 20h14",
+        Icon::Modpack => "M12 3 21 8l-9 5-9-5zm-9 9.5 9 5 9-5",
+        Icon::Clock => "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 4v5l3 2",
+        Icon::Version => "M4 4h7l9 9-7 7-9-9zm4.5 3a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z",
+        Icon::Size => "M6 3h9l4 4v14H6zm9 0v4h4",
+        Icon::Calendar => "M4 6h16v14H4zm0 4h16M8 3v4m8-4v4",
+        Icon::Globe => "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18",
+        Icon::Heart => "M12 20s-7.5-4.6-7.5-10.2A4.2 4.2 0 0 1 12 7.2a4.2 4.2 0 0 1 7.5 2.6C19.5 15.4 12 20 12 20z",
+    };
+    PreEscaped(format!(
+        r#"<svg class="i" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="{paths}"/></svg>"#
+    ))
+}
+
+/// An icon and a number, with the label as the tooltip and for screen readers.
+fn stat(i: Icon, value: impl std::fmt::Display, label: &str) -> Markup {
+    html! { span.stat title=(label) { (icon(i)) (value) span.sr { " " (label) } } }
+}
+
+/// 950, 1.2K, 3.4M.
+pub fn compact(n: u64) -> String {
+    let short = |v: f64, suffix: &str| {
+        let text = format!("{v:.1}");
+        format!("{}{suffix}", text.strip_suffix(".0").unwrap_or(&text))
+    };
+    match n {
+        n if n >= 1_000_000 => short(n as f64 / 1_000_000.0, "M"),
+        n if n >= 1_000 => short(n as f64 / 1_000.0, "K"),
+        n => n.to_string(),
+    }
+}
+
+/// 1840 as 1,840.
+fn thousands(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, d) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(d);
+    }
+    out
+}
+
+/// Package names use `_` for spaces.
+fn display_name(name: &str) -> String {
+    name.replace('_', " ")
+}
+
+fn day(t: DateTime<Utc>) -> String {
+    t.format("%b %-d, %Y").to_string()
+}
+
 async fn home(State(state): State<Arc<AppState>>, MaybeViewer(viewer): MaybeViewer) -> Response {
     let index = state.index();
     let strata_community = index.communities.iter().map(|c| c.id.as_str()).find(|c| strata::supports(c));
     let body = html! {
-        (strata::buttons(&state, strata_community))
-        h1 { "Communities" }
+        section.intro {
+            h1 { (state.config.site_name) }
+            p.lede {
+                @match index.communities.as_slice() {
+                    [] => "Mods, ready to install with your mod manager.",
+                    [one] => { "Mods for " (one.name) ", ready to install with your mod manager." },
+                    all => { "Mods for " (all.len()) " games, ready to install with your mod manager." },
+                }
+            }
+            (strata::buttons(&state, strata_community))
+        }
+        h2.section-head { "Communities" }
         @if index.communities.is_empty() {
             p.muted { "No communities yet. Add a folder per community (for example " code { "valheim" } ") to the server's packages folder and put package zips in it." }
         }
-        ul.cards {
-            @for c in &index.communities {
-                li.card {
-                    h2 { a href=(state.urls.community_page(&c.id)) { (c.name) } }
-                    p.muted {
-                        (c.packages.len()) " packages"
-                        @let modpacks = state.db.modpack_count(&c.id).unwrap_or(0);
-                        @if modpacks > 0 { " · " a href=(state.urls.modpacks_page(&c.id)) { (modpacks) " modpacks" } }
-                        @if !c.problems.is_empty() { " · " (c.problems.len()) " files skipped" }
+        (game_cards(&state, &index.communities, |c| state.urls.community_page(&c.id)))
+    };
+    page(&state, viewer.as_ref(), "Communities", body)
+}
+
+/// Each community as its game's cover art with a few numbers, linking to `href`.
+pub fn game_cards(state: &AppState, communities: &[Community], href: impl Fn(&Community) -> String) -> Markup {
+    html! {
+        ul.games {
+            @for c in communities {
+                @let downloads: u64 = c.packages.iter().map(|p| p.total_downloads).sum();
+                @let modpacks = state.db.modpack_count(&c.id).unwrap_or(0);
+                li.game {
+                    div.cover {
+                        @match art::url(state, c.steam_app_id, art::Kind::Capsule) {
+                            Some(src) => { img src=(src) alt="" loading="lazy"; }
+                            None => { span.initial { (c.name.chars().next().unwrap_or('?').to_uppercase()) } }
+                        }
                     }
-                    (source_urls(&state, c))
+                    h3 { a href=(href(c)) { (c.name) } }
+                    p.stats {
+                        (stat(Icon::Package, compact(c.packages.len() as u64), "Packages"))
+                        (stat(Icon::Download, compact(downloads), "Downloads"))
+                        @if modpacks > 0 { (stat(Icon::Modpack, compact(modpacks as u64), "Modpacks")) }
+                    }
                 }
             }
         }
-    };
-    page(&state, viewer.as_ref(), "Communities", body)
+    }
+}
+
+/// The top of a community's pages: its art, name, numbers, links and the Strata buttons.
+pub fn community_hero(state: &AppState, c: &Community) -> Markup {
+    let downloads: u64 = c.packages.iter().map(|p| p.total_downloads).sum();
+    let modpacks = state.db.modpack_count(&c.id).unwrap_or(0);
+    let hero_art = art::url(state, c.steam_app_id, art::Kind::Hero);
+    html! {
+        section.hero.has-art[hero_art.is_some()] {
+            @if let Some(src) = &hero_art {
+                img.hero-art src=(src) alt="";
+            }
+            div.hero-body {
+                @if let Some(src) = art::url(state, c.steam_app_id, art::Kind::Capsule) {
+                    img.hero-cover src=(src) alt="" width="96" height="144";
+                }
+                div {
+                    h1 { (c.name) }
+                    p.stats {
+                        (stat(Icon::Package, compact(c.packages.len() as u64), "Packages"))
+                        (stat(Icon::Download, compact(downloads), "Downloads"))
+                        @if modpacks > 0 { (stat(Icon::Modpack, compact(modpacks as u64), "Modpacks")) }
+                        @if let Some(url) = &c.discord_url { a href=(url) rel="nofollow noopener" { "Discord" } }
+                        @if let Some(url) = &c.wiki_url { a href=(url) rel="nofollow noopener" { "Wiki" } }
+                    }
+                    (strata::buttons(state, Some(&c.id)))
+                }
+            }
+        }
+    }
 }
 
 fn source_urls(state: &AppState, c: &Community) -> Markup {
@@ -190,31 +314,31 @@ async fn community_page(
     };
 
     let body = html! {
-        (strata::buttons(&state, Some(&community.id)))
-        h1 { (community.name) }
+        (community_hero(&state, community))
         (modpack_pages::tabs(&state, community, modpack_pages::Tab::Packages))
-        @if viewer.as_ref().is_some_and(Viewer::active) {
-            p { a.button href=(state.urls.path(&format!("/c/{c}/upload/"))) { "Upload a package" } }
-        }
-        (source_urls(&state, community))
-        form.search method="get" action=(state.urls.community_page(&c)) {
-            input type="search" name="q" value=(query.q) placeholder="Search packages" aria-label="Search packages";
-            select name="category" aria-label="Category" {
-                option value="" { "All categories" }
-                @for cat in &community.categories {
-                    option value=(cat.slug) selected[cat.slug == query.category] { (cat.name) " (" (cat.package_count) ")" }
+        div.toolbar {
+            form.search method="get" action=(state.urls.community_page(&c)) {
+                input type="search" name="q" value=(query.q) placeholder="Search packages" aria-label="Search packages";
+                select name="category" aria-label="Category" onchange="this.form.requestSubmit()" {
+                    option value="" { "All categories" }
+                    @for cat in &community.categories {
+                        option value=(cat.slug) selected[cat.slug == query.category] { (cat.name) " (" (cat.package_count) ")" }
+                    }
                 }
-            }
-            select name="sort" aria-label="Sort" {
-                @for s in Sort::ALL {
-                    option value=(s.as_str()) selected[s == sort] { (sort_label(s)) }
+                select name="sort" aria-label="Sort" onchange="this.form.requestSubmit()" {
+                    @for s in Sort::ALL {
+                        option value=(s.as_str()) selected[s == sort] { (sort_label(s)) }
+                    }
                 }
+                button type="submit" { "Search" }
             }
-            button type="submit" { "Search" }
+            @if viewer.as_ref().is_some_and(Viewer::active) {
+                a.button.secondary href=(state.urls.path(&format!("/c/{c}/upload/"))) { "Upload a package" }
+            }
         }
-        p.muted { (total) " packages" }
-        ul.packages {
-            @for p in &hits { (package_row(&state, community, p)) }
+        p.muted { (total) @if total == 1 { " package" } @else { " packages" } }
+        ul.pkg-grid {
+            @for p in &hits { (package_card(&state, community, p)) }
         }
         @if pages > 1 {
             nav.pager {
@@ -223,8 +347,12 @@ async fn community_page(
                 @if page < pages { a href=(page_link(page + 1)) { "Next →" } }
             }
         }
+        details.panel.connect {
+            summary { "Adding this community to a mod manager by hand" }
+            (source_urls(&state, community))
+        }
         @if !community.problems.is_empty() {
-            section.problems {
+            section.panel.problems {
                 h2 { "Skipped files" }
                 p.muted { "These files are not listed. Fix them and they are picked up on the next scan." }
                 table {
@@ -250,25 +378,37 @@ fn sort_label(sort: Sort) -> &'static str {
     }
 }
 
-fn package_row(state: &AppState, c: &Community, p: &Package) -> Markup {
+/// Categories a card shows before "+N more".
+const CARD_TAGS: usize = 2;
+
+fn package_card(state: &AppState, c: &Community, p: &Package) -> Markup {
     let latest = p.latest();
     let m = latest.file.manifest();
+    let icon_url = state.urls.icon(&c.id, &p.owner, &p.name, &m.version_number);
     html! {
-        li.package {
-            img.icon src=(state.urls.icon(&c.id, &p.owner, &p.name, &m.version_number)) alt="" width="64" height="64" loading="lazy";
-            div {
-                h3 {
-                    a href=(state.urls.package_page(&c.id, &p.owner, &p.name)) { (p.name) }
-                    " " span.muted { "by " (p.owner) }
+        li.pkg-card.off[p.deprecated] {
+            div.pkg-art {
+                img.backdrop src=(icon_url) alt="" loading="lazy";
+                img src=(icon_url) alt="" width="96" height="96" loading="lazy";
+            }
+            div.pkg-body {
+                h3 { a href=(state.urls.package_page(&c.id, &p.owner, &p.name)) { (display_name(&p.name)) } }
+                p.by {
+                    span { "by " (p.owner) }
+                    span title="Last updated" { (icon(Icon::Clock)) (day(p.date_updated)) }
                 }
-                p { (m.description) }
-                p.meta {
-                    "v" (m.version_number) " · " (p.total_downloads)
-                    @if p.total_downloads == 1 { " download" } @else { " downloads" }
-                    " · updated " (p.date_updated.format("%Y-%m-%d"))
-                    @for cat in &p.categories { " " span.tag { (cat) } }
-                    @if p.deprecated { " " span.tag.warn { "Deprecated" } }
-                    @if p.nsfw { " " span.tag.warn { "NSFW" } }
+                p.desc { (m.description) }
+                p.chips {
+                    @if p.pinned { span.tag.accent { "Pinned" } }
+                    @if p.deprecated { span.tag.warn { "Deprecated" } }
+                    @if p.nsfw { span.tag.warn { "NSFW" } }
+                    @for cat in p.categories.iter().take(CARD_TAGS) { span.tag { (cat) } }
+                    @if p.categories.len() > CARD_TAGS { span.muted { "+" (p.categories.len() - CARD_TAGS) " more" } }
+                }
+                p.stats {
+                    (stat(Icon::Download, compact(p.total_downloads), "Downloads"))
+                    (stat(Icon::Version, &m.version_number, "Version"))
+                    (stat(Icon::Size, human_size(latest.file.file_size), "Size"))
                 }
             }
         }
@@ -291,80 +431,114 @@ async fn package_page(
     let m = latest.file.manifest();
     let download = |v: &str| state.urls.download(&c, &p.owner, &p.name, v);
     let manage = |action: &str| state.urls.path(&format!("/c/{c}/p/{}/{}/{action}", p.owner, p.name));
-    let can_deprecate = viewer.as_ref().is_some_and(|v| v.is_admin || v.member_of(&p.owner));
+    let can_deprecate = viewer.as_ref().filter(|v| v.is_admin || v.member_of(&p.owner));
     let admin = viewer.as_ref().filter(|v| v.is_admin);
+    let category = p.categories.first().and_then(|name| community.categories.iter().find(|cat| &cat.name == name));
+    let changelog = latest.file.contents.changelog.as_deref();
 
     let body = html! {
-        p.crumbs { a href=(state.urls.community_page(&c)) { (community.name) } }
-        div.package-head {
-            img.icon src=(state.urls.icon(&c, &p.owner, &p.name, &m.version_number)) alt="" width="128" height="128";
-            div {
-                h1 { (p.name) " " span.muted { "by " (p.owner) } }
-                p { (m.description) }
-                p.actions {
-                    a.button href=(download(&m.version_number)) { "Download " (m.version_number) }
-                    @if !m.website_url.is_empty() { a href=(m.website_url) rel="nofollow noopener" { "Website" } }
-                    @if let Some(link) = &p.donation_link { a href=(link) rel="nofollow noopener" { "Donate" } }
-                }
-                p {
-                    @for cat in &p.categories { span.tag { (cat) } " " }
-                    @if p.deprecated { span.tag.warn { "Deprecated" } }
-                    @if p.nsfw { span.tag.warn { "NSFW" } }
-                }
-                @if let Some(v) = viewer.as_ref().filter(|_| can_deprecate) {
-                    form.inline method="post" action=(manage("deprecate")) {
-                        (csrf_field(v))
-                        input type="hidden" name="deprecated" value=(if p.deprecated { "false" } else { "true" });
-                        button.secondary type="submit" { @if p.deprecated { "Undeprecate" } @else { "Deprecate" } }
+        nav.crumbs {
+            a href=(state.urls.community_page(&c)) { (community.name) }
+            @if let Some(cat) = category {
+                " › " a href={ (state.urls.community_page(&c)) "?category=" (cat.slug) } { (cat.name) }
+            }
+            " › " span { (display_name(&p.name)) }
+        }
+        div.pkg-page {
+            header.pkg-head {
+                img src=(state.urls.icon(&c, &p.owner, &p.name, &m.version_number)) alt="" width="128" height="128";
+                div {
+                    h1 { (display_name(&p.name)) }
+                    p.by { "by " (p.owner) }
+                    p.desc { (m.description) }
+                    p.chips {
+                        @if p.deprecated { span.tag.warn { "Deprecated" } }
+                        @if p.nsfw { span.tag.warn { "NSFW" } }
+                        @for cat in &p.categories { span.tag { (cat) } }
                     }
                 }
             }
-        }
-        dl.facts {
-            dt { "Install id" } dd { code { (latest.full_name) } }
-            dt { "Downloads" } dd { (p.total_downloads) }
-            dt { "Dependencies" }
-            dd { (ref_list(&state, community, &m.dependencies)) }
-            @if !m.incompatibilities.is_empty() {
-                dt { "Incompatible with" }
-                dd { (ref_list(&state, community, &m.incompatibilities)) }
-            }
-            @if let Some(priority) = m.load_priority {
-                dt { "Load priority" } dd { (priority) }
-            }
-        }
-        section.markdown { (PreEscaped(render_markdown(&latest.file.contents.readme))) }
-        @if let Some(changelog) = &latest.file.contents.changelog {
-            details.changelog {
-                summary { "Changelog" }
-                div.markdown { (PreEscaped(render_markdown(changelog))) }
-            }
-        }
-        section {
-            h2 { "Versions" }
-            table.versions {
-                thead {
-                    tr {
-                        th { "Version" } th { "Released" } th { "Downloads" } th { "Size" } th {}
-                        @if admin.is_some() { th {} }
+            aside.pkg-side {
+                a.button.big href=(download(&m.version_number)) { (icon(Icon::Download)) "Download " (m.version_number) }
+                @if !m.website_url.is_empty() || p.donation_link.is_some() {
+                    p.side-links {
+                        @if !m.website_url.is_empty() { a href=(m.website_url) rel="nofollow noopener" { (icon(Icon::Globe)) "Website" } }
+                        @if let Some(link) = &p.donation_link { a href=(link) rel="nofollow noopener" { (icon(Icon::Heart)) "Donate" } }
                     }
                 }
-                tbody {
-                    @for v in &p.versions {
-                        @let vn = &v.file.manifest().version_number;
-                        tr {
-                            td { (vn) }
-                            td { (v.date_created.format("%Y-%m-%d")) }
-                            td { (v.downloads) }
-                            td { (human_size(v.file.file_size)) }
-                            td { a href=(download(vn)) { "Download" } }
-                            @if let Some(admin) = admin {
-                                td {
-                                    details.remove {
-                                        summary { "Remove" }
-                                        form method="post" action=(manage(&format!("{vn}/remove"))) {
-                                            (csrf_field(admin))
-                                            button.danger type="submit" { "Remove " (vn) " from the server" }
+                section.side-panel {
+                    dl.facts {
+                        dt { (icon(Icon::Download)) "Downloads" } dd { (thousands(p.total_downloads)) }
+                        dt { (icon(Icon::Version)) "Version" } dd { (m.version_number) }
+                        dt { (icon(Icon::Clock)) "Updated" } dd { (day(p.date_updated)) }
+                        dt { (icon(Icon::Calendar)) "Released" } dd { (day(p.date_created)) }
+                        dt { (icon(Icon::Size)) "Size" } dd { (human_size(latest.file.file_size)) }
+                        @if let Some(priority) = m.load_priority {
+                            dt { (icon(Icon::Modpack)) "Load priority" } dd { (priority) }
+                        }
+                    }
+                    p.install-id { span.muted { "Install id" } code { (latest.full_name) } }
+                }
+                section.side-panel {
+                    h2 { "Needs" }
+                    (ref_list(&state, community, &m.dependencies))
+                }
+                @if !m.incompatibilities.is_empty() {
+                    section.side-panel {
+                        h2 { "Incompatible with" }
+                        (ref_list(&state, community, &m.incompatibilities))
+                    }
+                }
+                @if let Some(v) = can_deprecate {
+                    section.side-panel {
+                        h2 { "Manage" }
+                        form.inline method="post" action=(manage("deprecate")) {
+                            (csrf_field(v))
+                            input type="hidden" name="deprecated" value=(if p.deprecated { "false" } else { "true" });
+                            button.secondary type="submit" { @if p.deprecated { "Undeprecate" } @else { "Deprecate" } }
+                        }
+                    }
+                }
+            }
+            div.pkg-main.tabset {
+                input #tab-readme type="radio" name="tab" checked;
+                label for="tab-readme" { "Readme" }
+                @if changelog.is_some() {
+                    input #tab-changelog type="radio" name="tab";
+                    label for="tab-changelog" { "Changelog" }
+                }
+                input #tab-versions type="radio" name="tab";
+                label for="tab-versions" { "Versions (" (p.versions.len()) ")" }
+                section.tab-panel.readme.markdown { (PreEscaped(render_markdown(&latest.file.contents.readme))) }
+                @if let Some(changelog) = changelog {
+                    section.tab-panel.changelog.markdown { (PreEscaped(render_markdown(changelog))) }
+                }
+                section.tab-panel.versions {
+                    table {
+                        thead {
+                            tr {
+                                th { "Version" } th { "Released" } th { "Downloads" } th { "Size" } th {}
+                                @if admin.is_some() { th {} }
+                            }
+                        }
+                        tbody {
+                            @for v in &p.versions {
+                                @let vn = &v.file.manifest().version_number;
+                                tr {
+                                    td { (vn) }
+                                    td { (day(v.date_created)) }
+                                    td { (thousands(v.downloads)) }
+                                    td { (human_size(v.file.file_size)) }
+                                    td { a href=(download(vn)) { "Download" } }
+                                    @if let Some(admin) = admin {
+                                        td {
+                                            details.remove {
+                                                summary { "Remove" }
+                                                form method="post" action=(manage(&format!("{vn}/remove"))) {
+                                                    (csrf_field(admin))
+                                                    button.danger type="submit" { "Remove " (vn) " from the server" }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -378,19 +552,28 @@ async fn package_page(
     page(&state, viewer.as_ref(), &p.full_name, body)
 }
 
-/// Dependency or incompatibility strings, linked when this community has the package.
+/// Dependency or incompatibility strings, with icons and links when this community has the package.
 fn ref_list(state: &AppState, c: &Community, refs: &[String]) -> Markup {
     html! {
         @if refs.is_empty() {
-            span.muted { "None" }
+            p.muted { "Nothing" }
         } @else {
             ul.refs {
                 @for s in refs {
-                    @let found = PackageRef::parse(s).and_then(|r| c.package(&r.owner, &r.name));
+                    @let parsed = PackageRef::parse(s);
+                    @let found = parsed.as_ref().and_then(|r| c.package(&r.owner, &r.name));
+                    @let version = parsed.as_ref().and_then(|r| r.version.as_ref()).map(|(_, v)| v.as_str());
                     li {
                         @match found {
-                            Some(p) => { a href=(state.urls.package_page(&c.id, &p.owner, &p.name)) { (s) } }
-                            None => { (s) " " span.muted { "(not on this server)" } }
+                            Some(p) => {
+                                img src=(state.urls.icon(&c.id, &p.owner, &p.name, &p.latest().file.manifest().version_number)) alt="" width="32" height="32" loading="lazy";
+                                a href=(state.urls.package_page(&c.id, &p.owner, &p.name)) { (display_name(&p.name)) }
+                                @if let Some(v) = version { span.muted { (v) "+" } }
+                            }
+                            None => {
+                                span.noicon {}
+                                span { (s) " " span.muted { "(not on this server)" } }
+                            }
                         }
                     }
                 }
@@ -411,6 +594,17 @@ pub fn human_size(bytes: u64) -> String {
 mod tests {
     use super::*;
     use crate::testutil::*;
+
+    #[test]
+    fn counts_are_compact() {
+        assert_eq!(compact(950), "950");
+        assert_eq!(compact(1_000), "1K");
+        assert_eq!(compact(1_240), "1.2K");
+        assert_eq!(compact(3_400_000), "3.4M");
+        assert_eq!(thousands(999), "999");
+        assert_eq!(thousands(1_840), "1,840");
+        assert_eq!(thousands(1_500_321), "1,500,321");
+    }
 
     #[test]
     fn markdown_is_sanitized() {
@@ -439,14 +633,15 @@ mod tests {
 
         let home = s.get("/").await;
         assert_eq!(home.status, StatusCode::OK);
-        assert!(home.text().contains("http://modhost.test/c/valheim/api/v1/package-listing-index/"));
+        assert!(home.text().contains("href=\"http://modhost.test/c/valheim/\">Valheim</a>"));
         let docs = crate::config::DOCS_URL;
         assert!(home.text().contains(&format!("<a href=\"{docs}\">API documentation</a>")));
-        assert!(home.text().contains(&format!("<a href=\"{docs}#api-v2\">docs</a>")));
 
         let list = s.get("/c/valheim/?q=lib").await.text();
         assert!(list.contains(">Lib</a>") && !list.contains(">Mod</a>"));
         assert!(list.contains("Skipped files") && list.contains("broken.zip"));
+        assert!(list.contains("http://modhost.test/c/valheim/api/v1/package-listing-index/"));
+        assert!(list.contains(&format!("<a href=\"{docs}#api-v2\">docs</a>")));
 
         let page = s.get("/c/valheim/p/Team/Mod/").await.text();
         assert!(page.contains("<h1>Mod</h1>"));
@@ -470,7 +665,8 @@ mod tests {
         )
         .await;
         let home = off.get("/").await.text();
-        assert!(!home.contains("API documentation") && !home.contains(">docs</a>") && !home.contains("<footer"));
+        assert!(!home.contains("API documentation") && !home.contains("<footer"));
+        assert!(!off.get("/c/valheim/").await.text().contains(">docs</a>"));
     }
 
     #[tokio::test]

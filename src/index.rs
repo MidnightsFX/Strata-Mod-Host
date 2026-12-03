@@ -21,7 +21,7 @@ use crate::config::{CommunityConfig, Config, is_community_id};
 use crate::metadata::{self, Metadata, PackageMeta};
 use crate::package::{PackageFile, read_package_file};
 use crate::urls::Urls;
-use crate::v1;
+use crate::{art, v1};
 
 pub struct Index {
     pub communities: Vec<Community>,
@@ -39,6 +39,7 @@ pub struct Community {
     pub name: String,
     pub discord_url: Option<String>,
     pub wiki_url: Option<String>,
+    pub steam_app_id: Option<u32>,
     pub categories: Vec<Category>,
     /// Listing order: pinned first, then most recently updated.
     pub packages: Vec<Package>,
@@ -398,11 +399,16 @@ impl Scanner {
         let chunk_urls: Vec<String> = chunk_hashes.iter().map(|h| self.urls.listing_chunk(&listing.id, h)).collect();
         let v1_index = gzip(&serde_json::to_vec(&chunk_urls).expect("strings serialize")).into();
 
+        let known = art::known(&listing.id);
         Community {
             id: listing.id.clone(),
-            name: cfg.and_then(|c| c.name.clone()).unwrap_or_else(|| listing.id.clone()),
+            name: cfg
+                .and_then(|c| c.name.clone())
+                .or_else(|| known.map(|(name, _)| name.to_string()))
+                .unwrap_or_else(|| listing.id.clone()),
             discord_url: cfg.and_then(|c| c.discord_url.clone()),
             wiki_url: cfg.and_then(|c| c.wiki_url.clone()),
+            steam_app_id: cfg.and_then(|c| c.steam_app_id).or(known.map(|(_, app)| app)),
             categories,
             packages,
             by_id,

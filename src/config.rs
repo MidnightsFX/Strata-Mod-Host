@@ -149,6 +149,8 @@ pub struct CommunityConfig {
     pub wiki_url: Option<String>,
     pub categories: Vec<String>,
     pub default_owner: Option<String>,
+    /// Where the game art comes from; known games need none.
+    pub steam_app_id: Option<u32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
