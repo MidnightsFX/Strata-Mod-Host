@@ -1,44 +1,88 @@
 name: Release
 
-# Pushing a version tag (v1.2.3) tests, builds and publishes the release and the Docker image.
-# Running it by hand from the Actions tab builds everything without publishing, as a dry run.
+# A push to master whose Cargo.toml version has no tag yet tests, builds and publishes that version as a release, with
+# its CHANGELOG.md entry as the notes, and the Docker image. Other pushes stop after the version check. Running it by
+# hand from the Actions tab builds everything without publishing, as a dry run.
 on:
   push:
-    tags: ["v*"]
+    branches: [master]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# Two quick pushes would otherwise both see the version untagged and both try to publish it.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  test:
+  version:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      publish: ${{ steps.version.outputs.publish }}
+      notes: ${{ steps.version.outputs.notes }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - id: version
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+          notes=$(awk -v heading="**$version**" '
+            { sub(/[ \t\r]+$/, "") }
+            $0 == heading { found = 1; next }
+            found && /^\*\*.+\*\*$/ { exit }
+            found' CHANGELOG.md | sed '/./,$!d')
+          if [[ -z "$notes" ]]; then
+            echo "::error file=CHANGELOG.md::CHANGELOG.md has no entry for $version"
+            exit 1
+          fi
+
+          publish=false
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            status=0
+            git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null || status=$?
+            case $status in
+              0) echo "v$version is already released" ;;
+              2) publish=true ;;
+              *) exit "$status" ;;
+            esac
+          fi
+
+          {
+            echo "version=$version"
+            echo "publish=$publish"
+            echo "notes<<CHANGELOG_END"
+            echo "$notes"
+            echo "CHANGELOG_END"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "## ModHost $version"
+            echo
+            echo "$notes"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  test:
+    needs: version
+    if: needs.version.outputs.publish == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - id: version
-        run: |
-          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
-          if [[ "$GITHUB_REF" == refs/tags/v* && "$GITHUB_REF_NAME" != "v$version" ]]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match version $version in Cargo.toml"
-            exit 1
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
       - run: cargo test --locked
 
   linux:
-    needs: test
+    needs: [version, test]
     runs-on: ubuntu-latest
     env:
       # A static musl build runs on any x86-64 Linux, whatever its glibc version.
       TARGET: x86_64-unknown-linux-musl
-      VERSION: ${{ needs.test.outputs.version }}
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -63,12 +107,12 @@ jobs:
           if-no-files-found: error
 
   windows:
-    needs: test
+    needs: [version, test]
     runs-on: windows-latest
     env:
       # Links the C runtime in, so the exe runs without the Visual C++ redistributable installed.
       RUSTFLAGS: -C target-feature=+crt-static
-      VERSION: ${{ needs.test.outputs.version }}
+      VERSION: ${{ needs.version.outputs.version }}
     defaults:
       run:
         shell: pwsh
@@ -103,18 +147,20 @@ jobs:
           if-no-files-found: error
 
   docker:
-    needs: test
+    needs: [version, test]
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
       - id: image
         run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: needs.version.outputs.publish == 'true'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -123,22 +169,23 @@ jobs:
         uses: docker/metadata-action@v6
         with:
           images: ${{ steps.image.outputs.name }}
+          flavor: latest=false
           tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=sha,enable=${{ !startsWith(github.ref, 'refs/tags/v') }}
+            type=semver,pattern={{version}},value=${{ env.VERSION }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ env.VERSION }}
+            type=raw,value=latest,enable=${{ !contains(env.VERSION, '-') }}
       - uses: docker/build-push-action@v7
         with:
           context: .
-          push: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          push: ${{ needs.version.outputs.publish == 'true' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
   release:
-    needs: [test, linux, windows, docker]
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [version, linux, windows, docker]
+    if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -150,11 +197,12 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.test.outputs.version }}
+          VERSION: ${{ needs.version.outputs.version }}
+          NOTES: ${{ needs.version.outputs.notes }}
         run: |
           cd dist
           sha256sum -- * > sha256sums.txt
           prerelease=()
           if [[ "$VERSION" == *-* ]]; then prerelease=(--prerelease); fi
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "ModHost $VERSION" --generate-notes "${prerelease[@]}" -- *
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "ModHost $VERSION" --notes "$NOTES" "${prerelease[@]}" -- *

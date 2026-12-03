@@ -26,20 +26,22 @@ docker build -t modhost .      # the Docker image
 
 To publish a release:
 
-1. Set `version` in `Cargo.toml` and run `cargo build`, so `Cargo.lock` follows.
-2. Commit, then tag the commit with the same version and push the tag:
+1. Add the version's entry at the top of [CHANGELOG.md](../CHANGELOG.md): a `**1.2.3**` line, then a `- ` bullet per
+   change.
+2. Set `version` in `Cargo.toml` to the same version and run `cargo build`, so `Cargo.lock` follows.
+3. Commit and push to `master`.
 
-   ```sh
-   git tag v1.2.3
-   git push origin v1.2.3
-   ```
+Every push to `master` checks whether the version in `Cargo.toml` has a `v<version>` tag. If not, the workflow runs
+the tests, builds everything, and then publishes the image and the GitHub release, which creates the tag and takes the
+version's changelog entry as its notes. A version that already has a tag publishes nothing, so don't tag by hand. The
+workflow stops if `CHANGELOG.md` has no entry for the version. A version with a suffix, such as `1.2.3-rc.1`, becomes
+a pre-release, and its image gets only its own tag, not `latest`.
 
-The workflow runs the tests, builds everything, and then publishes the GitHub release and the image. It stops if the
-tag and `Cargo.toml` disagree. A version with a suffix, such as `1.2.3-rc.1`, becomes a pre-release, and its image
-gets only its own tag, not `latest`.
+If a release fails, re-run it from the run's page, or push the fix: the version is still untagged, so that push
+publishes it.
 
-To try the pipeline without publishing, run **Release** by hand from the repository's Actions tab. It builds
-everything and keeps the files on the run's page.
+To try the pipeline without publishing, run **Release** by hand from the repository's Actions tab, on any branch. It
+builds everything, keeps the files on the run's page, and shows the release notes in the run's summary.
 
 After the first release, check the image's visibility: open it from the repository's **Packages** list, and under
 **Package settings** make it public so anyone can pull it without signing in.

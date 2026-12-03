@@ -56,6 +56,7 @@ config file and sign-in settings.
 - [Home server](examples/home-server/README.md): hosting publicly from a home network with Caddy and Cloudflare
 - [API](docs/api.md): the v1 listing, the v2 API, publishing and modpacks
 - [Building and releasing](docs/building.md): building from source, and how a release is published
+- [Changelog](CHANGELOG.md): what changed in each release
 
 ### Adding a game
 
