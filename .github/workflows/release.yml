@@ -102,7 +102,7 @@ jobs:
           tar -czf "dist/$dir.tar.gz" "$dir"
       - uses: actions/upload-artifact@v7
         with:
-          name: linux
+          name: package-linux
           path: dist/*
           if-no-files-found: error
 
@@ -142,7 +142,7 @@ jobs:
           Compress-Archive $dir "dist\$dir.zip"
       - uses: actions/upload-artifact@v7
         with:
-          name: windows
+          name: package-windows
           path: dist/*
           if-no-files-found: error
 
@@ -193,6 +193,8 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: dist
+          # build-push-action uploads a build record artifact too, which must stay out of the release.
+          pattern: package-*
           merge-multiple: true
       - name: Publish
         env:
