@@ -107,7 +107,7 @@ const REVALIDATE: &str = "public, max-age=0";
 
 async fn listing_index(State(state): State<Arc<AppState>>, Path(c): Path<String>, headers: HeaderMap) -> Response {
     let index = state.index();
-    match index.community(&c) {
+    match index.community(&c).filter(|c| c.serves_packages) {
         Some(community) => {
             conditional(&headers, community.last_modified, GZIP_BODY, community.v1_index.clone(), REVALIDATE)
         }
@@ -136,7 +136,7 @@ async fn listing_chunk(
 
 async fn package_list(State(state): State<Arc<AppState>>, Path(c): Path<String>, headers: HeaderMap) -> Response {
     let index = state.index();
-    match index.community(&c) {
+    match index.community(&c).filter(|c| c.serves_packages) {
         Some(community) => {
             conditional(&headers, community.last_modified, "application/json", community.v1_json.clone(), REVALIDATE)
         }

@@ -18,9 +18,9 @@ use tracing::{info, warn};
 
 use crate::server::{AppState, lock, write_atomic};
 
-/// Games whose community id is known, so their art and name need no config.
+/// Games whose community id is known, so their art and name need no config. Strata's games are in
+/// [`crate::config::STRATA_GAMES`].
 const KNOWN: &[(&str, &str, u32)] = &[
-    ("valheim", "Valheim", 892970),
     ("lethal-company", "Lethal Company", 1966720),
     ("risk-of-rain-2", "Risk of Rain 2", 632360),
     ("dyson-sphere-program", "Dyson Sphere Program", 1366540),
@@ -29,7 +29,6 @@ const KNOWN: &[(&str, &str, u32)] = &[
     ("content-warning", "Content Warning", 2881650),
     ("repo", "R.E.P.O.", 3241660),
     ("inscryption", "Inscryption", 1092790),
-    ("rimworld", "RimWorld", 294100),
     ("subnautica", "Subnautica", 264710),
 ];
 

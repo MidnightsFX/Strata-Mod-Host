@@ -3,8 +3,12 @@
 //! one and applies each new revision, removals included; an author's Strata pushes a revision whenever their
 //! profile changes. Config files are stored once by their sha256 (`<data_dir>/blobs/`), so a push uploads only the
 //! files that changed and a subscriber downloads only those.
+//!
+//! Definitions come in two formats. Format 1 holds Thunderstore-style packages and Nexus mods; format 2 adds Steam
+//! Workshop, CurseForge, Modrinth and official entries, a load order and the game's environment. Both are stored as
+//! sent and read into one [`View`] for the pages and [`diff`].
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,7 +22,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use chrono::DateTime;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::account::is_team_name;
 use crate::config::Config;
@@ -30,48 +34,177 @@ use crate::server::{AppState, write_atomic};
 use crate::urls::Urls;
 use crate::v2::{ApiError, find_community};
 
-pub const FORMAT: u32 = 1;
-/// Sources a definition names without describing them.
-pub const RESERVED_SOURCES: &[&str] = &["thunderstore", "hexium", "nexus"];
-pub const CONFIG_DIR: &str = "BepInEx/config/";
-/// The files Strata's config page lists. Anything else under the config folder (caches, per-character data) is
-/// not shared.
-const CONFIG_EXTENSIONS: &[&str] = &["cfg", "yml", "yaml", "json", "txt", "ini"];
+/// Names a custom source may not take: the kinds every client knows, and names Strata uses itself.
+const RESERVED_SOURCES: &[&str] =
+    &["thunderstore", "hexium", "nexus", "workshop", "curseforge", "modrinth", "official", "local", "custom"];
+/// What a community that is not a known Strata game holds: format 1's kinds and BepInEx's settings folder.
+pub const DEFAULT_KINDS: [Kind; 4] = [Kind::Thunderstore, Kind::Hexium, Kind::Nexus, Kind::Custom];
+pub const DEFAULT_CONFIG_DIR: &str = "BepInEx/config/";
+/// The settings files a modpack may share. Anything else under a settings folder (caches, per-character data) is
+/// not shared; Strata narrows this further per game.
+const CONFIG_EXTENSIONS: &[&str] = &["cfg", "ini", "json", "json5", "toml", "properties", "yml", "yaml", "txt", "xml"];
 const MAX_MODS: usize = 1000;
 const MAX_FILES: usize = 2000;
 pub const MAX_FILE: usize = 8 << 20;
 const MAX_TOTAL: u64 = 64 << 20;
+const MAX_ENVIRONMENT: usize = 16;
 /// The manifest's limit for a package description.
 const MAX_DESCRIPTION: usize = 250;
 const MAX_CHANGELOG: usize = 10_000;
 const MAX_PER_PAGE: usize = 100;
 
+/// Where a mod comes from. `Custom` is a Thunderstore-style source the definition lists in `sources`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Thunderstore,
+    Hexium,
+    Nexus,
+    Custom,
+    Workshop,
+    Curseforge,
+    Modrinth,
+    Official,
+}
+
+impl Kind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Kind::Thunderstore => "thunderstore",
+            Kind::Hexium => "hexium",
+            Kind::Nexus => "nexus",
+            Kind::Custom => "custom",
+            Kind::Workshop => "workshop",
+            Kind::Curseforge => "curseforge",
+            Kind::Modrinth => "modrinth",
+            Kind::Official => "official",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Kind::Thunderstore => "Thunderstore",
+            Kind::Hexium => "Hexium",
+            Kind::Nexus => "Nexus Mods",
+            Kind::Custom => "Mod server",
+            Kind::Workshop => "Steam Workshop",
+            Kind::Curseforge => "CurseForge",
+            Kind::Modrinth => "Modrinth",
+            Kind::Official => "Official",
+        }
+    }
+
+    /// The kind a definition's `source` names by itself; `None` for the definition's own sources.
+    fn named(source: &str) -> Option<Kind> {
+        [
+            Kind::Thunderstore,
+            Kind::Hexium,
+            Kind::Nexus,
+            Kind::Workshop,
+            Kind::Curseforge,
+            Kind::Modrinth,
+            Kind::Official,
+        ]
+        .into_iter()
+        .find(|k| k.as_str() == source)
+    }
+
+    fn in_format_1(self) -> bool {
+        matches!(self, Kind::Thunderstore | Kind::Hexium | Kind::Nexus | Kind::Custom)
+    }
+
+    /// Thunderstore-style kinds name a package `Owner-Name`.
+    fn is_package(self) -> bool {
+        matches!(self, Kind::Thunderstore | Kind::Hexium | Kind::Custom)
+    }
+
+    fn id_ok(self, id: &str) -> bool {
+        match self {
+            Kind::Thunderstore | Kind::Hexium | Kind::Custom => is_package_name(id),
+            Kind::Nexus | Kind::Workshop | Kind::Curseforge => is_number(id),
+            Kind::Modrinth => is_base62(id),
+            Kind::Official => {
+                (1..=128).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            }
+        }
+    }
+
+    /// Whether an entry names the exact file to download. Workshop items cannot be pinned and official content is
+    /// not downloaded.
+    fn takes_file(self) -> bool {
+        matches!(self, Kind::Nexus | Kind::Curseforge | Kind::Modrinth)
+    }
+
+    fn file_ok(self, file: &str) -> bool {
+        match self {
+            Kind::Modrinth => is_base62(file),
+            _ => is_number(file),
+        }
+    }
+
+    /// The hosts an entry's `url` may point at.
+    fn sites(self) -> &'static [&'static str] {
+        match self {
+            Kind::Thunderstore => &["thunderstore.io"],
+            Kind::Nexus => &["nexusmods.com", "www.nexusmods.com"],
+            Kind::Workshop => &["steamcommunity.com"],
+            Kind::Curseforge => &["curseforge.com", "www.curseforge.com"],
+            Kind::Modrinth => &["modrinth.com"],
+            Kind::Hexium | Kind::Custom | Kind::Official => &[],
+        }
+    }
+}
+
+/// What identifies a mod across revisions, in either format. Strata uses the same rule.
+fn key(kind: Kind, id: &str) -> String {
+    match kind {
+        Kind::Thunderstore | Kind::Hexium | Kind::Custom => id.to_lowercase(),
+        Kind::Official => format!("official:{}", id.to_lowercase()),
+        Kind::Nexus | Kind::Workshop | Kind::Curseforge | Kind::Modrinth => format!("{}:{id}", kind.as_str()),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PackRules {
+    pub formats: Vec<u32>,
+    pub mod_kinds: Vec<Kind>,
+    pub config_dirs: Vec<String>,
+}
+
+impl PackRules {
+    /// Format 1 where every kind fits it; format 2 where Strata follows the community's modpacks.
+    pub fn new(mod_kinds: Vec<Kind>, config_dirs: Vec<String>, strata_modpacks: bool) -> PackRules {
+        let mut formats = Vec::new();
+        if mod_kinds.iter().all(|k| k.in_format_1()) {
+            formats.push(1);
+        }
+        if strata_modpacks {
+            formats.push(2);
+        }
+        PackRules { formats, mod_kinds, config_dirs }
+    }
+
+    /// A path relative to the settings folder it sits in.
+    pub fn relative<'a>(&self, path: &'a str) -> &'a str {
+        self.config_dirs.iter().find_map(|d| path.strip_prefix(d.as_str())).unwrap_or(path)
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Definition {
+pub struct V1 {
     pub format: u32,
     pub community: String,
     #[serde(default)]
     pub sources: Vec<Source>,
-    pub mods: Vec<ModRef>,
+    pub mods: Vec<ModV1>,
     #[serde(default)]
     pub config: Vec<ConfigFile>,
 }
 
-/// A mod source other than the reserved ones. Its id is only a name inside this definition; subscribers recognise
-/// the source by `listing_url`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Source {
-    pub id: String,
-    pub name: String,
-    pub listing_url: String,
-    pub api_base: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ModRef {
+pub struct ModV1 {
     pub source: String,
     /// `Owner-Name`; for the `nexus` source, the folder the mod is installed in.
     pub name: String,
@@ -85,31 +218,208 @@ pub struct ModRef {
     pub file_id: Option<u64>,
 }
 
-impl ModRef {
-    pub fn is_nexus(&self) -> bool {
-        self.source == "nexus"
-    }
-
-    /// What identifies the mod across revisions: its name, or a `nexus` mod's id (its folder name can change).
-    pub fn key(&self) -> String {
-        match self.mod_id {
-            Some(id) if self.is_nexus() => format!("nexus:{id}"),
-            _ => self.name.to_lowercase(),
-        }
-    }
-
-    pub fn label(&self) -> &str {
-        self.display_name.as_deref().unwrap_or(&self.name)
-    }
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct V2 {
+    pub format: u32,
+    pub community: String,
+    #[serde(default)]
+    pub ordered: bool,
+    #[serde(default)]
+    pub environment: BTreeMap<String, String>,
+    #[serde(default)]
+    pub sources: Vec<Source>,
+    pub mods: Vec<ModV2>,
+    #[serde(default)]
+    pub config: Vec<ConfigFile>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModV2 {
+    pub source: String,
+    pub id: String,
+    pub version: String,
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+/// A mod source other than the reserved ones. Its id is only a name inside this definition; subscribers recognise
+/// the source by `listing_url`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Source {
+    pub id: String,
+    pub name: String,
+    pub listing_url: String,
+    pub api_base: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ConfigFile {
-    /// Relative to the profile, with `/`, under `BepInEx/config/`.
+    /// Relative to the profile, with `/`, under one of the community's settings folders.
     pub path: String,
     pub sha256: String,
     pub size: u64,
+}
+
+#[derive(Debug)]
+pub enum Definition {
+    V1(V1),
+    V2(V2),
+}
+
+impl Definition {
+    fn format_of(value: &Value) -> Result<u32, String> {
+        match value.get("format").and_then(Value::as_u64) {
+            Some(n @ (1 | 2)) => Ok(n as u32),
+            Some(n) => Err(format!("format {n} is not understood; this server reads formats 1 and 2")),
+            None => Err("a definition needs its format".into()),
+        }
+    }
+
+    /// Reads a definition of either format without checking its contents.
+    fn read(value: Value) -> Result<Definition, String> {
+        let parsed = match Self::format_of(&value)? {
+            1 => serde_json::from_value(value).map(Definition::V1),
+            _ => serde_json::from_value(value).map(Definition::V2),
+        };
+        parsed.map_err(|e| e.to_string())
+    }
+
+    /// A stored revision's definition, or `None` when it cannot be read.
+    pub fn stored(json: &str) -> Option<View> {
+        let value = serde_json::from_str(json).ok()?;
+        Self::read(value).ok().map(|d| d.view())
+    }
+
+    fn to_json(&self) -> String {
+        match self {
+            Definition::V1(d) => serde_json::to_string(d),
+            Definition::V2(d) => serde_json::to_string(d),
+        }
+        .expect("definitions serialize")
+    }
+
+    fn config(&self) -> &[ConfigFile] {
+        match self {
+            Definition::V1(d) => &d.config,
+            Definition::V2(d) => &d.config,
+        }
+    }
+
+    fn view(&self) -> View {
+        match self {
+            Definition::V1(d) => View {
+                ordered: false,
+                environment: BTreeMap::new(),
+                sources: d.sources.clone(),
+                mods: d
+                    .mods
+                    .iter()
+                    .map(|m| {
+                        let kind = v1_kind(&m.source);
+                        let id = v1_id(m, kind);
+                        let name = match kind {
+                            Kind::Nexus => Some(m.display_name.clone().unwrap_or_else(|| m.name.clone())),
+                            _ => m.display_name.clone(),
+                        };
+                        Entry {
+                            key: key(kind, &id),
+                            kind,
+                            source: m.source.clone(),
+                            id,
+                            file: m.file_id.map(|f| f.to_string()),
+                            version: m.version.clone(),
+                            enabled: m.enabled,
+                            name,
+                            url: None,
+                        }
+                    })
+                    .collect(),
+                config: d.config.clone(),
+            },
+            Definition::V2(d) => View {
+                ordered: d.ordered,
+                environment: d.environment.clone(),
+                sources: d.sources.clone(),
+                mods: d
+                    .mods
+                    .iter()
+                    .map(|m| {
+                        let kind = Kind::named(&m.source).unwrap_or(Kind::Custom);
+                        Entry {
+                            key: key(kind, &m.id),
+                            kind,
+                            source: m.source.clone(),
+                            id: m.id.clone(),
+                            file: m.file.clone(),
+                            version: m.version.clone(),
+                            enabled: m.enabled,
+                            name: m.name.clone(),
+                            url: m.url.clone(),
+                        }
+                    })
+                    .collect(),
+                config: d.config.clone(),
+            },
+        }
+    }
+}
+
+fn v1_kind(source: &str) -> Kind {
+    match source {
+        "thunderstore" => Kind::Thunderstore,
+        "hexium" => Kind::Hexium,
+        "nexus" => Kind::Nexus,
+        _ => Kind::Custom,
+    }
+}
+
+/// A format-1 Nexus mod is known by its mod id, since the folder it installs into can change.
+fn v1_id(m: &ModV1, kind: Kind) -> String {
+    match m.mod_id {
+        Some(id) if kind == Kind::Nexus => id.to_string(),
+        _ => m.name.clone(),
+    }
+}
+
+/// A definition of either format, as the pages and [`diff`] read it.
+#[derive(Debug)]
+pub struct View {
+    pub ordered: bool,
+    pub environment: BTreeMap<String, String>,
+    pub sources: Vec<Source>,
+    pub mods: Vec<Entry>,
+    pub config: Vec<ConfigFile>,
+}
+
+#[derive(Debug)]
+pub struct Entry {
+    pub key: String,
+    pub kind: Kind,
+    /// The kind's name, or the id of one of the definition's sources.
+    pub source: String,
+    pub id: String,
+    pub file: Option<String>,
+    pub version: String,
+    pub enabled: bool,
+    pub name: Option<String>,
+    pub url: Option<String>,
+}
+
+impl Entry {
+    pub fn label(&self) -> &str {
+        self.name.as_deref().unwrap_or(&self.id)
+    }
 }
 
 pub fn is_sha256(s: &str) -> bool {
@@ -118,6 +428,18 @@ pub fn is_sha256(s: &str) -> bool {
 
 pub fn is_modpack_name(s: &str) -> bool {
     s.len() <= 64 && is_name(s)
+}
+
+fn is_package_name(s: &str) -> bool {
+    s.rsplit_once('-').is_some_and(|(owner, name)| is_name(owner) && is_name(name))
+}
+
+fn is_number(s: &str) -> bool {
+    (1..=20).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn is_base62(s: &str) -> bool {
+    (1..=16).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
 fn plain_text(s: &str, max: usize) -> bool {
@@ -146,8 +468,17 @@ fn url_allowed(url: &str, own_origin: &str) -> bool {
     }
 }
 
-fn config_path_ok(path: &str) -> bool {
-    let Some(rest) = path.strip_prefix(CONFIG_DIR) else { return false };
+/// An https link whose host is exactly one of `sites`.
+fn link_ok(url: &str, sites: &[&str]) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else { return false };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    url.len() <= 500
+        && !url.chars().any(|c| c.is_control() || c.is_whitespace())
+        && sites.iter().any(|s| host.eq_ignore_ascii_case(s))
+}
+
+fn config_path_ok(path: &str, dirs: &[String]) -> bool {
+    let Some(rest) = dirs.iter().find_map(|d| path.strip_prefix(d.as_str())) else { return false };
     let extension_ok =
         rest.rsplit_once('.').is_some_and(|(_, ext)| CONFIG_EXTENSIONS.iter().any(|x| ext.eq_ignore_ascii_case(x)));
     path.len() <= 260
@@ -156,20 +487,89 @@ fn config_path_ok(path: &str) -> bool {
         && rest.split('/').all(|part| !part.is_empty() && part != "." && part != ".." && !part.ends_with([' ', '.']))
 }
 
-/// Checks a definition before it is stored. Strata checks the same before it applies one.
-pub fn validate(d: &Definition, community: &str, own_origin: &str) -> Result<(), String> {
-    if d.format != FORMAT {
-        return Err(format!("format {} is not understood; this server reads format {FORMAT}", d.format));
+/// Reads and checks a definition before it is stored. Strata checks the same before it applies one, with the cases
+/// in `tests/fixtures/modpack-definitions.json`.
+pub fn validate(value: Value, community: &str, rules: &PackRules, own_origin: &str) -> Result<Definition, String> {
+    let format = Definition::format_of(&value)?;
+    if !rules.formats.contains(&format) {
+        return Err(format!("{community} does not take format {format} modpacks"));
     }
-    if d.community != community {
-        return Err(format!("the definition is for {:?}, not {community:?}", d.community));
+    let d = Definition::read(value)?;
+    let allowed = |kind: Kind, id: &str| {
+        if rules.mod_kinds.contains(&kind) {
+            Ok(())
+        } else {
+            Err(format!("{id}: {community} modpacks cannot hold {} mods", kind.as_str()))
+        }
+    };
+    let mut keys = HashSet::new();
+    let mut add = |kind: Kind, id: &str| {
+        if keys.insert(key(kind, id)) { Ok(()) } else { Err(format!("{id} is listed twice")) }
+    };
+    match &d {
+        Definition::V1(v) => {
+            let source_ids =
+                check_common(&v.community, &v.sources, v.mods.len(), &v.config, community, rules, own_origin)?;
+            for m in &v.mods {
+                let kind = v1_kind(&m.source);
+                if kind == Kind::Custom && !source_ids.contains(m.source.as_str()) {
+                    return Err(format!("{} comes from {:?}, which the definition does not list", m.name, m.source));
+                }
+                allowed(kind, &m.name)?;
+                check_v1_mod(m, kind)?;
+                add(kind, &v1_id(m, kind))?;
+            }
+        }
+        Definition::V2(v) => {
+            let source_ids =
+                check_common(&v.community, &v.sources, v.mods.len(), &v.config, community, rules, own_origin)?;
+            if v.environment.len() > MAX_ENVIRONMENT {
+                return Err(format!("the environment holds at most {MAX_ENVIRONMENT} values"));
+            }
+            for (name, value) in &v.environment {
+                if !(1..=32).contains(&name.len()) || !name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
+                    return Err(format!("{name:?} is not an environment name (a-z and _, at most 32)"));
+                }
+                if !plain_text(value, 64) {
+                    return Err(format!("the environment's {name} must be 1 to 64 characters"));
+                }
+            }
+            for m in &v.mods {
+                let kind = match Kind::named(&m.source) {
+                    Some(kind) => kind,
+                    None if source_ids.contains(m.source.as_str()) => Kind::Custom,
+                    None => {
+                        return Err(format!("{} comes from {:?}, which the definition does not list", m.id, m.source));
+                    }
+                };
+                allowed(kind, &m.id)?;
+                check_v2_mod(m, kind)?;
+                add(kind, &m.id)?;
+            }
+        }
+    }
+    Ok(d)
+}
+
+/// The checks both formats share. Returns the ids of the definition's own sources.
+fn check_common<'a>(
+    d_community: &str,
+    sources: &'a [Source],
+    mods: usize,
+    config: &[ConfigFile],
+    community: &str,
+    rules: &PackRules,
+    own_origin: &str,
+) -> Result<HashSet<&'a str>, String> {
+    if d_community != community {
+        return Err(format!("the definition is for {d_community:?}, not {community:?}"));
     }
     let mut source_ids = HashSet::new();
-    for s in &d.sources {
+    for s in sources {
         let id_ok = !s.id.is_empty()
             && s.id.len() <= 64
             && s.id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-        if !id_ok || RESERVED_SOURCES.contains(&s.id.as_str()) || s.id == "local" {
+        if !id_ok || RESERVED_SOURCES.contains(&s.id.as_str()) {
             return Err(format!("{:?} cannot be a source id", s.id));
         }
         if !source_ids.insert(s.id.as_str()) {
@@ -184,51 +584,20 @@ pub fn validate(d: &Definition, community: &str, own_origin: &str) -> Result<(),
             }
         }
     }
-    if d.mods.len() > MAX_MODS {
+    if mods > MAX_MODS {
         return Err(format!("a modpack holds at most {MAX_MODS} mods"));
     }
-    let mut keys = HashSet::new();
-    for m in &d.mods {
-        let known = RESERVED_SOURCES.contains(&m.source.as_str()) || source_ids.contains(m.source.as_str());
-        if !known {
-            return Err(format!("{} comes from {:?}, which the definition does not list", m.name, m.source));
-        }
-        if m.is_nexus() {
-            if m.mod_id.is_none() || m.file_id.is_none() {
-                return Err(format!("the nexus mod {} needs its mod_id and file_id", m.name));
-            }
-            if !plain_text(&m.name, 128) || m.name.contains(['/', '\\']) {
-                return Err(format!("{:?} is not a usable folder name", m.name));
-            }
-        } else {
-            if m.mod_id.is_some() || m.file_id.is_some() {
-                return Err(format!("{}: mod_id and file_id are for nexus mods only", m.name));
-            }
-            let parts = m.name.rsplit_once('-');
-            if !parts.is_some_and(|(owner, name)| is_name(owner) && is_name(name)) {
-                return Err(format!("{:?} is not an Owner-Name package name", m.name));
-            }
-        }
-        if !plain_text(&m.version, 32) {
-            return Err(format!("{}: the version must be 1 to 32 characters", m.name));
-        }
-        if m.display_name.as_deref().is_some_and(|n| !plain_text(n, 128)) {
-            return Err(format!("{}: the display name must be 1 to 128 characters", m.name));
-        }
-        if !keys.insert(m.key()) {
-            return Err(format!("{} is listed twice", m.name));
-        }
-    }
-    if d.config.len() > MAX_FILES {
+    if config.len() > MAX_FILES {
         return Err(format!("a modpack holds at most {MAX_FILES} config files"));
     }
     let mut paths = HashSet::new();
     let mut total = 0;
-    for f in &d.config {
-        if !config_path_ok(&f.path) {
+    for f in config {
+        if !config_path_ok(&f.path, &rules.config_dirs) {
             return Err(format!(
-                "{:?} is not a config file path (under {CONFIG_DIR}, with `/`, ending in .{})",
+                "{:?} is not a config file path (under {}, with `/`, ending in .{})",
                 f.path,
+                rules.config_dirs.join(" or "),
                 CONFIG_EXTENSIONS.join(", .")
             ));
         }
@@ -246,17 +615,83 @@ pub fn validate(d: &Definition, community: &str, own_origin: &str) -> Result<(),
     if total > MAX_TOTAL {
         return Err(format!("the config files add up to more than {} MiB", MAX_TOTAL >> 20));
     }
+    Ok(source_ids)
+}
+
+fn check_v1_mod(m: &ModV1, kind: Kind) -> Result<(), String> {
+    if kind == Kind::Nexus {
+        if m.mod_id.is_none() || m.file_id.is_none() {
+            return Err(format!("the nexus mod {} needs its mod_id and file_id", m.name));
+        }
+        if !plain_text(&m.name, 128) || m.name.contains(['/', '\\']) {
+            return Err(format!("{:?} is not a usable folder name", m.name));
+        }
+    } else {
+        if m.mod_id.is_some() || m.file_id.is_some() {
+            return Err(format!("{}: mod_id and file_id are for nexus mods only", m.name));
+        }
+        if !is_package_name(&m.name) {
+            return Err(format!("{:?} is not an Owner-Name package name", m.name));
+        }
+    }
+    if !plain_text(&m.version, 32) {
+        return Err(format!("{}: the version must be 1 to 32 characters", m.name));
+    }
+    if m.display_name.as_deref().is_some_and(|n| !plain_text(n, 128)) {
+        return Err(format!("{}: the display name must be 1 to 128 characters", m.name));
+    }
+    Ok(())
+}
+
+fn check_v2_mod(m: &ModV2, kind: Kind) -> Result<(), String> {
+    let id = &m.id;
+    if !kind.id_ok(id) {
+        return Err(if kind.is_package() {
+            format!("{id:?} is not an Owner-Name package name")
+        } else {
+            format!("{id:?} is not a valid {} id", kind.as_str())
+        });
+    }
+    match (&m.file, kind.takes_file()) {
+        (None, true) => return Err(format!("{id}: a {} mod needs its file id", kind.as_str())),
+        (Some(_), false) => return Err(format!("{id}: {} mods take no file", kind.as_str())),
+        (Some(file), true) if !kind.file_ok(file) => {
+            return Err(format!("{file:?} is not a valid {} file id", kind.as_str()));
+        }
+        _ => {}
+    }
+    if !plain_text(&m.version, 128) {
+        return Err(format!("{id}: the version must be 1 to 128 characters"));
+    }
+    if m.name.as_deref().is_some_and(|n| !plain_text(n, 128)) {
+        return Err(format!("{id}: the name must be 1 to 128 characters"));
+    }
+    if m.slot.as_deref().is_some_and(|s| !(1..=32).contains(&s.len()) || !s.bytes().all(|b| b.is_ascii_lowercase())) {
+        return Err(format!("{id}: the slot is 1 to 32 letters a-z"));
+    }
+    if let Some(url) = &m.url {
+        if kind.sites().is_empty() {
+            return Err(format!("{id}: {} mods take no url", kind.as_str()));
+        }
+        if !link_ok(url, kind.sites()) {
+            return Err(format!("{url:?} is not an https link to {}", kind.sites().join(" or ")));
+        }
+    }
     Ok(())
 }
 
 /// What changed from one revision to the next.
 #[derive(Debug, Default)]
 pub struct Diff<'a> {
-    pub added: Vec<&'a ModRef>,
-    pub removed: Vec<&'a ModRef>,
-    pub updated: Vec<(&'a ModRef, &'a ModRef)>,
-    pub switched_on: Vec<&'a ModRef>,
-    pub switched_off: Vec<&'a ModRef>,
+    pub added: Vec<&'a Entry>,
+    pub removed: Vec<&'a Entry>,
+    pub updated: Vec<(&'a Entry, &'a Entry)>,
+    pub switched_on: Vec<&'a Entry>,
+    pub switched_off: Vec<&'a Entry>,
+    /// Both revisions are ordered, and the mods both hold are in a different order.
+    pub reordered: bool,
+    /// Environment values that changed: (name, old, new).
+    pub environment: Vec<(&'a str, Option<&'a str>, Option<&'a str>)>,
     pub files_added: Vec<&'a str>,
     pub files_removed: Vec<&'a str>,
     pub files_changed: Vec<&'a str>,
@@ -269,18 +704,20 @@ impl Diff<'_> {
             && self.updated.is_empty()
             && self.switched_on.is_empty()
             && self.switched_off.is_empty()
+            && !self.reordered
+            && self.environment.is_empty()
             && self.files_added.is_empty()
             && self.files_removed.is_empty()
             && self.files_changed.is_empty()
     }
 }
 
-pub fn diff<'a>(old: &'a Definition, new: &'a Definition) -> Diff<'a> {
+pub fn diff<'a>(old: &'a View, new: &'a View) -> Diff<'a> {
     let mut d = Diff::default();
     for m in &new.mods {
-        match old.mods.iter().find(|o| o.key() == m.key()) {
+        match old.mods.iter().find(|o| o.key == m.key) {
             None => d.added.push(m),
-            Some(o) if o.version != m.version || o.file_id != m.file_id => d.updated.push((o, m)),
+            Some(o) if o.version != m.version || o.file != m.file => d.updated.push((o, m)),
             Some(o) if o.enabled != m.enabled => {
                 if m.enabled {
                     d.switched_on.push(m)
@@ -291,7 +728,23 @@ pub fn diff<'a>(old: &'a Definition, new: &'a Definition) -> Diff<'a> {
             Some(_) => {}
         }
     }
-    d.removed = old.mods.iter().filter(|o| !new.mods.iter().any(|m| m.key() == o.key())).collect();
+    d.removed = old.mods.iter().filter(|o| !new.mods.iter().any(|m| m.key == o.key)).collect();
+    if old.ordered && new.ordered {
+        let (in_old, in_new): (HashSet<&str>, HashSet<&str>) =
+            (old.mods.iter().map(|m| m.key.as_str()).collect(), new.mods.iter().map(|m| m.key.as_str()).collect());
+        let shared = |mods: &'a [Entry], other: &HashSet<&str>| -> Vec<&'a str> {
+            mods.iter().map(|m| m.key.as_str()).filter(|k| other.contains(k)).collect()
+        };
+        d.reordered = shared(&old.mods, &in_new) != shared(&new.mods, &in_old);
+    }
+    let names: std::collections::BTreeSet<&str> =
+        old.environment.keys().chain(new.environment.keys()).map(String::as_str).collect();
+    for name in names {
+        let (o, n) = (old.environment.get(name).map(String::as_str), new.environment.get(name).map(String::as_str));
+        if o != n {
+            d.environment.push((name, o, n));
+        }
+    }
     for f in &new.config {
         match old.config.iter().find(|o| o.path.eq_ignore_ascii_case(&f.path)) {
             None => d.files_added.push(&f.path),
@@ -313,12 +766,14 @@ pub fn blob_path(config: &Config, sha: &str) -> PathBuf {
 }
 
 /// Removes stored settings files no revision names. A push uploads its files before it names them, so only files
-/// older than `min_age` go.
+/// older than `min_age` go. A stored definition that is not JSON stops the cleanup, since the files it names are
+/// unknown.
 pub fn remove_unused_blobs(state: &AppState, min_age: Duration) -> Result<usize, String> {
     let mut used = HashSet::new();
     for json in state.db.all_definitions().map_err(|e| e.to_string())? {
-        let d: Definition = serde_json::from_str(&json).map_err(|e| format!("a stored definition: {e}"))?;
-        used.extend(d.config.into_iter().map(|f| f.sha256));
+        let d: Value = serde_json::from_str(&json).map_err(|e| format!("a stored definition: {e}"))?;
+        let files = d.get("config").and_then(Value::as_array).into_iter().flatten();
+        used.extend(files.filter_map(|f| f.get("sha256")?.as_str().map(str::to_string)));
     }
     let mut removed = 0;
     let Ok(folders) = std::fs::read_dir(state.config.data_dir.join("blobs")) else { return Ok(0) };
@@ -511,7 +966,7 @@ async fn revision(
 #[serde(deny_unknown_fields)]
 struct PushBody {
     base_revision: Option<i64>,
-    definition: Definition,
+    definition: Value,
     #[serde(default)]
     changelog: String,
     description: Option<String>,
@@ -532,14 +987,14 @@ async fn push(
 ) -> Result<Response, ApiError> {
     let uploader = authenticate(&state, &headers, true)?;
     let Json(body) = body.map_err(|e| ApiError::bad_request(e.body_text()))?;
-    find_community(&state.index(), &c)?;
+    let rules = find_community(&state.index(), &c)?.modpacks.clone();
     if !is_team_name(&owner) || !is_modpack_name(&name) {
         return Err(ApiError::bad_request("owner and name use letters, digits and _ (at most 64)"));
     }
     if !uploader.may_publish(&owner) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, uploader.refusal(&owner)));
     }
-    validate(&body.definition, &c, state.urls.origin()).map_err(ApiError::bad_request)?;
+    let definition = validate(body.definition, &c, &rules, state.urls.origin()).map_err(ApiError::bad_request)?;
     let description = body.description.as_deref().map(str::trim);
     if description.is_some_and(|d| d.chars().count() > MAX_DESCRIPTION || d.chars().any(|c| c.is_control())) {
         return Err(ApiError::bad_request(format!(
@@ -550,9 +1005,8 @@ async fn push(
         return Err(ApiError::bad_request(format!("the changelog is at most {MAX_CHANGELOG} characters")));
     }
 
-    let mut missing: Vec<&str> = body
-        .definition
-        .config
+    let mut missing: Vec<&str> = definition
+        .config()
         .iter()
         .map(|f| f.sha256.as_str())
         .filter(|sha| !blob_path(&state.config, sha).is_file())
@@ -566,7 +1020,7 @@ async fn push(
         ));
     }
 
-    let definition = serde_json::to_string(&body.definition).map_err(ApiError::internal)?;
+    let definition = definition.to_json();
     let created_by = uploader.label();
     let pushed = state.db.push_revision(&NewRevision {
         community: &c,
@@ -843,7 +1297,7 @@ pub(crate) mod tests {
         let s = server().await;
         let own = json!({"id": "own", "name": "This server", "listing_url": "http://modhost.test/c/valheim/api/v1/package-listing-index/", "api_base": "http://modhost.test"});
         let cases = [
-            (json!({"format": 2, "community": "valheim", "mods": []}), "format 2"),
+            (json!({"format": 3, "community": "valheim", "mods": []}), "format 3"),
             (json!({"format": 1, "community": "other", "mods": []}), "not \"valheim\""),
             (json!({"format": 1, "community": "valheim", "mods": [], "extra": 1}), "unknown field"),
             (
@@ -943,9 +1397,43 @@ pub(crate) mod tests {
         assert_eq!(remove_unused_blobs(&s.state, Duration::ZERO).unwrap(), 2);
     }
 
+    #[tokio::test]
+    async fn cleanup_reads_both_formats_and_stops_on_a_damaged_row() {
+        let s = server().await;
+        let (one, two, unused) = (b"one".to_vec(), b"two".to_vec(), b"unused".to_vec());
+        for bytes in [&one, &two, &unused] {
+            put_blob(&s, TOKEN, &sha256_hex(bytes), bytes.clone()).await;
+        }
+        push(&s, None, definition(json!([]), json!([file("BepInEx/config/a.cfg", &one)]))).await;
+        let v2 =
+            json!({"format": 2, "community": "valheim", "mods": [], "config": [file("BepInEx/config/b.cfg", &two)]});
+        assert_eq!(push(&s, Some(1), v2).await.status, StatusCode::CREATED);
+
+        let damaged = NewRevision {
+            community: "valheim",
+            owner: "Team",
+            name: "Broken",
+            base: None,
+            definition: "{not json",
+            changelog: "",
+            description: None,
+            created_by: "test",
+        };
+        s.state.db.push_revision(&damaged).unwrap();
+        assert!(remove_unused_blobs(&s.state, Duration::ZERO).unwrap_err().contains("a stored definition"));
+        assert!(blob_path(&s.state.config, &sha256_hex(&unused)).exists(), "nothing goes while a row is unreadable");
+
+        let broken = s.state.db.modpack("valheim", "Team", "Broken").unwrap().unwrap();
+        s.state.db.delete_modpack(broken.id).unwrap();
+        assert_eq!(remove_unused_blobs(&s.state, Duration::ZERO).unwrap(), 1);
+        for kept in [&one, &two] {
+            assert!(blob_path(&s.state.config, &sha256_hex(kept)).exists(), "named by a format-1 and a format-2 row");
+        }
+    }
+
     #[test]
     fn diffs_name_what_changed() {
-        let def = |v: Value| serde_json::from_value::<Definition>(v).unwrap();
+        let def = |v: Value| Definition::read(v).unwrap().view();
         let nexus = |file: u64| json!({"source": "nexus", "name": "Ui", "version": "1", "mod_id": 5, "file_id": file, "enabled": true});
         let off = json!({"source": "thunderstore", "name": "A-Off", "version": "1", "enabled": false});
         let old = def(definition(
@@ -971,13 +1459,14 @@ pub(crate) mod tests {
             ]),
         ));
         let d = diff(&old, &new);
-        let names = |v: &[&ModRef]| v.iter().map(|m| m.name.clone()).collect::<Vec<_>>();
+        let names = |v: &[&Entry]| v.iter().map(|m| m.label().to_string()).collect::<Vec<_>>();
         assert_eq!(names(&d.added), ["A-New"]);
         assert_eq!(names(&d.removed), ["A-Gone"]);
         assert_eq!(
-            d.updated.iter().map(|(o, n)| (o.version.as_str(), n.name.as_str())).collect::<Vec<_>>(),
+            d.updated.iter().map(|(o, n)| (o.version.as_str(), n.label())).collect::<Vec<_>>(),
             [("1", "A-Up"), ("1", "Ui")]
         );
+        assert!(!d.reordered, "format 1 has no order");
         assert_eq!(names(&d.switched_off), ["A-Off"]);
         assert!(d.switched_on.is_empty());
         assert_eq!(
@@ -985,6 +1474,141 @@ pub(crate) mod tests {
             (vec!["BepInEx/config/new.cfg"], vec!["BepInEx/config/gone.cfg"], vec!["BepInEx/config/edit.cfg"])
         );
         assert!(diff(&new, &new).is_empty());
+    }
+
+    #[test]
+    fn the_same_pack_in_either_format_has_no_changes() {
+        let v1 = json!({"format": 1, "community": "valheim", "mods": [
+            listed_mod("A-B", "1.0.0"),
+            {"source": "nexus", "name": "Ui", "display_name": "Better UI", "version": "2.1", "mod_id": 189, "file_id": 4511, "enabled": false}
+        ], "config": [file("BepInEx/config/a.cfg", b"a")]});
+        let v2 = json!({"format": 2, "community": "valheim", "mods": [
+            {"source": "thunderstore", "id": "A-B", "version": "1.0.0", "enabled": true},
+            {"source": "nexus", "id": "189", "file": "4511", "name": "Better UI", "version": "2.1", "enabled": false}
+        ], "config": [file("BepInEx/config/a.cfg", b"a")]});
+        let (old, new) = (Definition::read(v1).unwrap().view(), Definition::read(v2).unwrap().view());
+        assert_eq!(old.mods.iter().map(|m| m.key.as_str()).collect::<Vec<_>>(), ["a-b", "nexus:189"]);
+        assert!(diff(&old, &new).is_empty(), "{:?}", diff(&old, &new));
+        assert!(diff(&new, &old).is_empty());
+    }
+
+    #[test]
+    fn order_and_environment_changes_are_named() {
+        let pack = |ids: &[&str], ordered: bool, edition: &str| {
+            let mods: Vec<Value> =
+                ids.iter().map(|id| json!({"source": "workshop", "id": id, "version": "1", "enabled": true})).collect();
+            let d = json!({"format": 2, "community": "conan-exiles", "ordered": ordered,
+                "environment": {"edition": edition}, "mods": mods});
+            Definition::read(d).unwrap().view()
+        };
+        let old = pack(&["1", "2", "3"], true, "legacy");
+        let added_only = pack(&["1", "9", "2", "3"], true, "legacy");
+        assert!(diff(&old, &added_only).added.len() == 1 && !diff(&old, &added_only).reordered);
+        let removed_and_moved = pack(&["3", "1"], true, "legacy");
+        assert!(diff(&old, &removed_and_moved).reordered);
+        assert!(!diff(&old, &pack(&["3", "1", "2"], false, "legacy")).reordered, "only when both are ordered");
+        let enhanced = pack(&["1", "2", "3"], true, "enhanced");
+        let edition = diff(&old, &enhanced);
+        assert_eq!(edition.environment, [("edition", Some("legacy"), Some("enhanced"))]);
+        assert!(!edition.is_empty());
+    }
+
+    /// The cases Strata runs too: every definition through `validate`, and the keys of the valid ones.
+    #[test]
+    fn shared_definition_cases() {
+        #[derive(Deserialize)]
+        struct Cases {
+            communities: BTreeMap<String, PackRules>,
+            cases: Vec<Case>,
+        }
+        #[derive(Deserialize)]
+        struct Case {
+            name: String,
+            community: String,
+            definition: Value,
+            valid: bool,
+            error: Option<String>,
+            keys: Option<Vec<String>>,
+        }
+        let file: Cases = serde_json::from_str(include_str!("../tests/fixtures/modpack-definitions.json"))
+            .expect("the case file reads");
+        for case in file.cases {
+            let rules = &file.communities[&case.community];
+            match validate(case.definition, &case.community, rules, "https://modhost.test") {
+                Ok(d) => {
+                    assert!(case.valid, "{}: accepted", case.name);
+                    let keys: Vec<String> = d.view().mods.into_iter().map(|m| m.key).collect();
+                    assert_eq!(Some(keys), case.keys, "{}", case.name);
+                }
+                Err(e) => {
+                    assert!(!case.valid, "{}: {e}", case.name);
+                    let wanted = case.error.unwrap_or_default();
+                    assert!(e.contains(&wanted), "{}: {e:?} does not say {wanted:?}", case.name);
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn format_2_goes_only_where_the_community_takes_it() {
+        let s = TestServer::new(
+            |c| {
+                c.publishers =
+                    vec![Publisher { name: "team".into(), token: TOKEN.into(), owners: vec!["Team".into()] }];
+                c.communities
+                    .push(crate::config::CommunityConfig { identifier: "minecraft".into(), ..Default::default() });
+                c.communities.push(crate::config::CommunityConfig {
+                    identifier: "quiet".into(),
+                    mod_kinds: Some(vec![Kind::Workshop]),
+                    strata_modpacks: Some(false),
+                    ..Default::default()
+                });
+            },
+            &[
+                ("valheim/Team-Old-1.0.0.zip", package_zip("Old", "1.0.0", &[])),
+                ("lethal-company/Team-Old-1.0.0.zip", package_zip("Old", "1.0.0", &[])),
+            ],
+        )
+        .await;
+        let pack = |c: &str| format!("/api/v2/communities/{c}/modpacks/Team/Pack");
+        let v2 = |c: &str, mods: Value| {
+            json!({"base_revision": null, "definition": {"format": 2, "community": c, "ordered": true,
+                "environment": {"minecraft": "1.21.1"}, "sources": [], "mods": mods, "config": []}})
+        };
+        let sodium =
+            json!([{"source": "modrinth", "id": "AANobbMI", "file": "tFw0iWAk", "version": "0.6.0", "enabled": true}]);
+        let stored = push_as(&s, &pack("minecraft"), TOKEN, v2("minecraft", sodium.clone())).await;
+        assert_eq!(stored.status, StatusCode::CREATED, "{}", stored.text());
+        let r1 = s.get(&format!("{}/revisions/1", pack("minecraft"))).await.json();
+        assert_eq!(r1["definition"], v2("minecraft", sodium)["definition"], "stored as sent");
+
+        let refusals = [
+            (pack("lethal-company"), v2("lethal-company", json!([])), "does not take format 2"),
+            (pack("quiet"), v2("quiet", json!([])), "does not take format 2"),
+            (
+                pack("quiet"),
+                json!({"base_revision": null, "definition": definition(json!([]), json!([]))}),
+                "does not take format 1",
+            ),
+            (
+                pack("minecraft"),
+                json!({"base_revision": null, "definition": {"format": 1, "community": "minecraft", "mods": []}}),
+                "does not take format 1",
+            ),
+            (
+                pack("minecraft"),
+                v2("minecraft", json!([{"source": "workshop", "id": "1", "version": "1", "enabled": true}])),
+                "cannot hold workshop",
+            ),
+        ];
+        for (uri, body, error) in refusals {
+            let res = push_as(&s, &uri, TOKEN, body).await;
+            assert_eq!(res.status, StatusCode::BAD_REQUEST, "{uri}: {}", res.text());
+            assert!(res.json()["error"].as_str().unwrap().contains(error), "{uri}: {}", res.text());
+        }
+        let valheim = push_as(&s, &pack("valheim"), TOKEN, v2("valheim", json!([]))).await;
+        assert_eq!(valheim.status, StatusCode::CREATED, "Valheim takes both formats: {}", valheim.text());
+        assert!(!s.packages().join("minecraft").exists(), "a modpack never makes a package folder");
     }
 
     #[test]

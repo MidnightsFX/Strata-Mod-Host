@@ -1,0 +1,1947 @@
+{
+  "communities": {
+    "valheim": {
+      "mod_kinds": [
+        "thunderstore",
+        "hexium",
+        "nexus",
+        "custom"
+      ],
+      "config_dirs": [
+        "BepInEx/config/"
+      ],
+      "formats": [
+        1,
+        2
+      ]
+    },
+    "conan-exiles": {
+      "mod_kinds": [
+        "workshop"
+      ],
+      "config_dirs": [
+        "server/"
+      ],
+      "formats": [
+        2
+      ]
+    },
+    "rimworld": {
+      "mod_kinds": [
+        "workshop",
+        "official"
+      ],
+      "config_dirs": [
+        "Config/"
+      ],
+      "formats": [
+        2
+      ]
+    },
+    "minecraft": {
+      "mod_kinds": [
+        "modrinth",
+        "curseforge"
+      ],
+      "config_dirs": [
+        "config/"
+      ],
+      "formats": [
+        2
+      ]
+    },
+    "lethal-company": {
+      "mod_kinds": [
+        "thunderstore",
+        "hexium",
+        "nexus",
+        "custom"
+      ],
+      "config_dirs": [
+        "BepInEx/config/"
+      ],
+      "formats": [
+        1
+      ]
+    }
+  },
+  "cases": [
+    {
+      "name": "v1: thunderstore, hexium, a custom source and nexus",
+      "community": "valheim",
+      "definition": {
+        "format": 1,
+        "community": "valheim",
+        "sources": [
+          {
+            "id": "our-mods",
+            "name": "Our Mods",
+            "listing_url": "https://mods.example.com/c/valheim/api/v1/package-listing-index/",
+            "api_base": "https://mods.example.com"
+          }
+        ],
+        "mods": [
+          {
+            "source": "thunderstore",
+            "name": "denikson-BepInExPack_Valheim",
+            "version": "5.4.2202",
+            "enabled": true
+          },
+          {
+            "source": "hexium",
+            "name": "Owner-HexMod",
+            "version": "0.3.1",
+            "enabled": true
+          },
+          {
+            "source": "our-mods",
+            "name": "MyTeam-MyMod",
+            "version": "1.0.0",
+            "enabled": false
+          },
+          {
+            "source": "nexus",
+            "name": "BetterUI",
+            "display_name": "Better UI",
+            "version": "2.1",
+            "mod_id": 189,
+            "file_id": 4511,
+            "enabled": true
+          }
+        ],
+        "config": [
+          {
+            "path": "BepInEx/config/randyknapp.mods.epicloot.cfg",
+            "sha256": "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+            "size": 120
+          },
+          {
+            "path": "BepInEx/config/EpicLoot/patches/loot.json",
+            "sha256": "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d",
+            "size": 4096
+          }
+        ]
+      },
+      "valid": true,
+      "keys": [
+        "denikson-bepinexpack_valheim",
+        "owner-hexmod",
+        "myteam-mymod",
+        "nexus:189"
+      ]
+    },
+    {
+      "name": "v1: a community that is not a Strata game takes format 1",
+      "community": "lethal-company",
+      "definition": {
+        "format": 1,
+        "community": "lethal-company",
+        "sources": [],
+        "mods": [
+          {
+            "source": "thunderstore",
+            "name": "BepInEx-BepInExPack",
+            "version": "5.4.2100",
+            "enabled": true
+          }
+        ],
+        "config": [
+          {
+            "path": "BepInEx/config/BepInEx.cfg",
+            "sha256": "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+            "size": 120
+          }
+        ]
+      },
+      "valid": true,
+      "keys": [
+        "bepinex-bepinexpack"
+      ]
+    },
+    {
+      "name": "v1: a source on the publisher's own machine may use plain http",
+      "community": "valheim",
+      "definition": {
+        "format": 1,
+        "community": "valheim",
+        "sources": [
+          {
+            "id": "box",
+            "name": "Box",
+            "listing_url": "http://127.0.0.1:8791/c/valheim/api/v1/package/",
+            "api_base": "http://127.0.0.1:8791"
+          }
+        ],
+        "mods": [
+          {
+            "source": "box",
+            "name": "A-B",
+            "version": "1",
+            "enabled": true
+          }
+        ],
+        "config": []
+      },
+      "valid": true,
+      "keys": [
+        "a-b"
+      ]
+    },
+    {
+      "name": "v1: refused where the community takes only format 2",
+      "community": "conan-exiles",
+      "definition": {
+        "format": 1,
+        "community": "conan-exiles",
+        "sources": [],
+        "mods": [],
+        "config": []
+      },
+      "valid": false,
+      "strata_reads": true,
+      "error": "does not take format 1"
+    },
+    {
+      "name": "v1: refused in minecraft",
+      "community": "minecraft",
+      "definition": {
+        "format": 1,
+        "community": "minecraft",
+        "sources": [],
+        "mods": [],
+        "config": []
+      },
+      "valid": false,
+      "strata_reads": true,
+      "error": "does not take format 1"
+    },
+    {
+      "name": "v1: a definition for another community",
+      "community": "valheim",
+      "definition": {
+        "format": 1,
+        "community": "rimworld",
+        "sources": [],
+        "mods": [],
+        "config": []
+      },
+      "valid": false,
+      "error": "is for"
+    },
+    {
+      "name": "v1: an unknown field",
+      "community": "valheim",
+      "definition": {
+        "format": 1,
+        "community": "valheim",
+        "sources": [],
+        "mods": [],
+        "config": [],
+        "extra": 1
+      },
+      "valid": false,
+      "strata_reads": true,
+      "error": "unknown field"
+    },
+    {
+      "name": "v1: a mod from a source the definition does not list",
+      "community": "valheim",
+      "definition": {
+        "format": 1,
+        "community": "valheim",
+        "sources": [],
+        "mods": [
+          {
+            "source": "mine",
+            "name": "A-B",
+            "version": "1",
+            "enabled": true
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "error": "does not list"
+    },
+    {
+      "name": "v1: a workshop source is unknown to format 1",
+      "community": "valheim",
+      "definition": {
+        "format": 1,
+        "community": "valheim",
+        "sources": [],
+        "mods": [
+          {
+            "source": "workshop",
+            "name": "A-B",
+            "version": "1",
+            "enabled": true
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "error": "does not list"
+    },
+    {
+      "name": "v1: a name that is not Owner-Name",
+      "community": "valheim",
+      "definition": {
+        "format": 1,
+        "community": "valheim",
+        "sources": [],
+        "mods": [
+          {
+            "source": "thunderstore",
+            "name": "NoOwner",
+            "version": "1.0.0",
+            "enabled": true
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "strata_reads": true,
+      "error": "Owner-Name"
+    },
+    {
+      "name": "v1: a version longer than 32 characters",
+      "community": "valheim",
+      "definition": {
+        "format": 1,
+        "community": "valheim",
+        "sources": [],
+        "mods": [
+          {
+            "source": "thunderstore",
+            "name": "A-B",
+            "version": "1.0000000000000000000000000000000",
+            "enabled": true
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "strata_reads": true,
+      "error": "1 to 32"
+    },
+    {
+      "name": "v1: a nexus mod without its file id",
+      "community": "valheim",
+      "definition": {
+        "format": 1,
+        "community": "valheim",
+        "sources": [],
+        "mods": [
+          {
+            "source": "nexus",
+            "name": "Mod",
+            "version": "1",
+            "mod_id": 5,
+            "enabled": true
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "error": "mod_id"
+    },
+    {
+      "name": "v1: mod_id on a thunderstore package",
+      "community": "valheim",
+      "definition": {
+        "format": 1,
+        "community": "valheim",
+        "sources": [],
+        "mods": [
+          {
+            "source": "thunderstore",
+            "name": "A-B",
+            "version": "1.0.0",
+            "enabled": true,
+            "mod_id": 5
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "strata_reads": true,
+      "error": "nexus mods only"
+    },
+    {
+      "name": "v1: the same package twice, in another case",
+      "community": "valheim",
+      "definition": {
+        "format": 1,
+        "community": "valheim",
+        "sources": [],
+        "mods": [
+          {
+            "source": "thunderstore",
+            "name": "A-B",
+            "version": "1.0.0",
+            "enabled": true
+          },
+          {
+            "source": "thunderstore",
+            "name": "a-b",
+            "version": "2.0.0",
+            "enabled": true
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "error": "listed twice"
+    },
+    {
+      "name": "v1: a thunderstore and a custom-source package with the same name",
+      "community": "valheim",
+      "definition": {
+        "format": 1,
+        "community": "valheim",
+        "sources": [
+          {
+            "id": "our-mods",
+            "name": "Our Mods",
+            "listing_url": "https://mods.example.com/c/valheim/api/v1/package-listing-index/",
+            "api_base": "https://mods.example.com"
+          }
+        ],
+        "mods": [
+          {
+            "source": "thunderstore",
+            "name": "A-B",
+            "version": "1.0.0",
+            "enabled": true
+          },
+          {
+            "source": "our-mods",
+            "name": "A-B",
+            "version": "1",
+            "enabled": true
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "error": "listed twice"
+    },
+    {
+      "name": "v1: one nexus mod in two folders",
+      "community": "valheim",
+      "definition": {
+        "format": 1,
+        "community": "valheim",
+        "sources": [],
+        "mods": [
+          {
+            "source": "nexus",
+            "name": "One",
+            "version": "1",
+            "mod_id": 5,
+            "file_id": 1,
+            "enabled": true
+          },
+          {
+            "source": "nexus",
+            "name": "Two",
+            "version": "1",
+            "mod_id": 5,
+            "file_id": 2,
+            "enabled": true
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "error": "listed twice"
+    },
+    {
+      "name": "v1: a custom source named after a kind",
+      "community": "valheim",
+      "definition": {
+        "format": 1,
+        "community": "valheim",
+        "sources": [
+          {
+            "id": "workshop",
+            "name": "Our Mods",
+            "listing_url": "https://mods.example.com/c/valheim/api/v1/package-listing-index/",
+            "api_base": "https://mods.example.com"
+          }
+        ],
+        "mods": [],
+        "config": []
+      },
+      "valid": false,
+      "error": "cannot be a source id"
+    },
+    {
+      "name": "v1: a custom source named local",
+      "community": "valheim",
+      "definition": {
+        "format": 1,
+        "community": "valheim",
+        "sources": [
+          {
+            "id": "local",
+            "name": "Our Mods",
+            "listing_url": "https://mods.example.com/c/valheim/api/v1/package-listing-index/",
+            "api_base": "https://mods.example.com"
+          }
+        ],
+        "mods": [],
+        "config": []
+      },
+      "valid": false,
+      "error": "cannot be a source id"
+    },
+    {
+      "name": "v1: a source over plain http elsewhere",
+      "community": "valheim",
+      "definition": {
+        "format": 1,
+        "community": "valheim",
+        "sources": [
+          {
+            "id": "our-mods",
+            "name": "Our Mods",
+            "listing_url": "http://mods.example.com/c/valheim/api/v1/package/",
+            "api_base": "https://mods.example.com"
+          }
+        ],
+        "mods": [],
+        "config": []
+      },
+      "valid": false,
+      "strata_reads": true,
+      "error": "not an https address"
+    },
+    {
+      "name": "v1: settings outside BepInEx/config",
+      "community": "valheim",
+      "definition": {
+        "format": 1,
+        "community": "valheim",
+        "sources": [],
+        "mods": [],
+        "config": [
+          {
+            "path": "BepInEx/plugins/x.cfg",
+            "sha256": "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+            "size": 120
+          }
+        ]
+      },
+      "valid": false,
+      "error": "not a config file path"
+    },
+    {
+      "name": "v1: settings climbing out of BepInEx/config",
+      "community": "valheim",
+      "definition": {
+        "format": 1,
+        "community": "valheim",
+        "sources": [],
+        "mods": [],
+        "config": [
+          {
+            "path": "BepInEx/config/../plugins/x.cfg",
+            "sha256": "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+            "size": 120
+          }
+        ]
+      },
+      "valid": false,
+      "error": "not a config file path"
+    },
+    {
+      "name": "v1: settings with backslashes",
+      "community": "valheim",
+      "definition": {
+        "format": 1,
+        "community": "valheim",
+        "sources": [],
+        "mods": [],
+        "config": [
+          {
+            "path": "BepInEx\\config\\x.cfg",
+            "sha256": "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+            "size": 120
+          }
+        ]
+      },
+      "valid": false,
+      "error": "not a config file path"
+    },
+    {
+      "name": "v1: settings with a .dll extension",
+      "community": "valheim",
+      "definition": {
+        "format": 1,
+        "community": "valheim",
+        "sources": [],
+        "mods": [],
+        "config": [
+          {
+            "path": "BepInEx/config/x.dll",
+            "sha256": "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+            "size": 120
+          }
+        ]
+      },
+      "valid": false,
+      "error": "not a config file path"
+    },
+    {
+      "name": "v1: the same settings file twice, in another case",
+      "community": "valheim",
+      "definition": {
+        "format": 1,
+        "community": "valheim",
+        "sources": [],
+        "mods": [],
+        "config": [
+          {
+            "path": "BepInEx/config/x.cfg",
+            "sha256": "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+            "size": 120
+          },
+          {
+            "path": "BepInEx/config/X.cfg",
+            "sha256": "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d",
+            "size": 120
+          }
+        ]
+      },
+      "valid": false,
+      "strata_reads": true,
+      "error": "listed twice"
+    },
+    {
+      "name": "v1: a sha256 that is not lowercase hex",
+      "community": "valheim",
+      "definition": {
+        "format": 1,
+        "community": "valheim",
+        "sources": [],
+        "mods": [],
+        "config": [
+          {
+            "path": "BepInEx/config/x.cfg",
+            "sha256": "CA978112CA1BBDCAFAC231B39A23DC4DA786EFF8147C4E72B9807785AFEE48BB",
+            "size": 1
+          }
+        ]
+      },
+      "valid": false,
+      "strata_reads": true,
+      "error": "sha256"
+    },
+    {
+      "name": "an unknown format",
+      "community": "valheim",
+      "definition": {
+        "format": 3,
+        "community": "valheim",
+        "mods": []
+      },
+      "valid": false,
+      "error": "format 3"
+    },
+    {
+      "name": "no format",
+      "community": "valheim",
+      "definition": {
+        "community": "valheim",
+        "mods": []
+      },
+      "valid": false,
+      "strata_reads": true,
+      "error": "format"
+    },
+    {
+      "name": "v2: the format-1 Valheim pack, written in format 2",
+      "community": "valheim",
+      "definition": {
+        "format": 2,
+        "community": "valheim",
+        "ordered": false,
+        "environment": {},
+        "sources": [
+          {
+            "id": "our-mods",
+            "name": "Our Mods",
+            "listing_url": "https://mods.example.com/c/valheim/api/v1/package-listing-index/",
+            "api_base": "https://mods.example.com"
+          }
+        ],
+        "mods": [
+          {
+            "source": "thunderstore",
+            "id": "denikson-BepInExPack_Valheim",
+            "version": "5.4.2202",
+            "enabled": true
+          },
+          {
+            "source": "hexium",
+            "id": "Owner-HexMod",
+            "version": "0.3.1",
+            "enabled": true
+          },
+          {
+            "source": "our-mods",
+            "id": "MyTeam-MyMod",
+            "version": "1.0.0",
+            "enabled": false
+          },
+          {
+            "source": "nexus",
+            "id": "189",
+            "version": "2.1",
+            "enabled": true,
+            "file": "4511",
+            "name": "Better UI",
+            "url": "https://www.nexusmods.com/valheim/mods/189"
+          }
+        ],
+        "config": [
+          {
+            "path": "BepInEx/config/randyknapp.mods.epicloot.cfg",
+            "sha256": "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+            "size": 120
+          },
+          {
+            "path": "BepInEx/config/EpicLoot/patches/loot.json",
+            "sha256": "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d",
+            "size": 4096
+          }
+        ]
+      },
+      "valid": true,
+      "keys": [
+        "denikson-bepinexpack_valheim",
+        "owner-hexmod",
+        "myteam-mymod",
+        "nexus:189"
+      ]
+    },
+    {
+      "name": "v2: refused where the community is not a Strata game",
+      "community": "lethal-company",
+      "definition": {
+        "format": 2,
+        "community": "lethal-company",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [],
+        "config": []
+      },
+      "valid": false,
+      "strata_reads": true,
+      "error": "does not take format 2"
+    },
+    {
+      "name": "v2: a thunderstore link and a 128-character version",
+      "community": "valheim",
+      "definition": {
+        "format": 2,
+        "community": "valheim",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [
+          {
+            "source": "thunderstore",
+            "id": "A-B",
+            "version": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+            "enabled": true,
+            "url": "https://thunderstore.io/c/valheim/p/A/B/"
+          }
+        ],
+        "config": []
+      },
+      "valid": true,
+      "keys": [
+        "a-b"
+      ]
+    },
+    {
+      "name": "v2: a version longer than 128 characters",
+      "community": "valheim",
+      "definition": {
+        "format": 2,
+        "community": "valheim",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [
+          {
+            "source": "thunderstore",
+            "id": "A-B",
+            "version": "vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+            "enabled": true
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "strata_reads": true,
+      "error": "1 to 128"
+    },
+    {
+      "name": "v2: a thunderstore package with a file",
+      "community": "valheim",
+      "definition": {
+        "format": 2,
+        "community": "valheim",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [
+          {
+            "source": "thunderstore",
+            "id": "A-B",
+            "version": "1",
+            "enabled": true,
+            "file": "1"
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "error": "take no file"
+    },
+    {
+      "name": "v2: a nexus mod without its file",
+      "community": "valheim",
+      "definition": {
+        "format": 2,
+        "community": "valheim",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [
+          {
+            "source": "nexus",
+            "id": "189",
+            "version": "1",
+            "enabled": true
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "error": "needs its file id"
+    },
+    {
+      "name": "v2: a nexus id that is not a number",
+      "community": "valheim",
+      "definition": {
+        "format": 2,
+        "community": "valheim",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [
+          {
+            "source": "nexus",
+            "id": "BetterUI",
+            "version": "1",
+            "enabled": true,
+            "file": "4511"
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "error": "not a valid nexus id"
+    },
+    {
+      "name": "v2: a nexus file that is not a number",
+      "community": "valheim",
+      "definition": {
+        "format": 2,
+        "community": "valheim",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [
+          {
+            "source": "nexus",
+            "id": "189",
+            "version": "1",
+            "enabled": true,
+            "file": "latest"
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "error": "not a valid nexus file id"
+    },
+    {
+      "name": "v2: a nexus link on another site",
+      "community": "valheim",
+      "definition": {
+        "format": 2,
+        "community": "valheim",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [
+          {
+            "source": "nexus",
+            "id": "189",
+            "version": "1",
+            "enabled": true,
+            "file": "4511",
+            "url": "https://nexusmods.example.com/valheim/mods/189"
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "strata_reads": true,
+      "error": "not an https link"
+    },
+    {
+      "name": "v2: a hexium mod with a link",
+      "community": "valheim",
+      "definition": {
+        "format": 2,
+        "community": "valheim",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [
+          {
+            "source": "hexium",
+            "id": "A-B",
+            "version": "1",
+            "enabled": true,
+            "url": "https://thunderstore.io/"
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "strata_reads": true,
+      "error": "take no url"
+    },
+    {
+      "name": "v2: a workshop item in Valheim",
+      "community": "valheim",
+      "definition": {
+        "format": 2,
+        "community": "valheim",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [
+          {
+            "source": "workshop",
+            "id": "3720915336",
+            "version": "1",
+            "enabled": true
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "error": "cannot hold"
+    },
+    {
+      "name": "v2: a thunderstore and a hexium package with the same name",
+      "community": "valheim",
+      "definition": {
+        "format": 2,
+        "community": "valheim",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [
+          {
+            "source": "thunderstore",
+            "id": "A-B",
+            "version": "1",
+            "enabled": true
+          },
+          {
+            "source": "hexium",
+            "id": "a-b",
+            "version": "1",
+            "enabled": true
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "error": "listed twice"
+    },
+    {
+      "name": "v2: a custom source named after a kind",
+      "community": "valheim",
+      "definition": {
+        "format": 2,
+        "community": "valheim",
+        "ordered": false,
+        "environment": {},
+        "sources": [
+          {
+            "id": "modrinth",
+            "name": "Our Mods",
+            "listing_url": "https://mods.example.com/c/valheim/api/v1/package-listing-index/",
+            "api_base": "https://mods.example.com"
+          }
+        ],
+        "mods": [],
+        "config": []
+      },
+      "valid": false,
+      "error": "cannot be a source id"
+    },
+    {
+      "name": "v2: a custom source named custom",
+      "community": "valheim",
+      "definition": {
+        "format": 2,
+        "community": "valheim",
+        "ordered": false,
+        "environment": {},
+        "sources": [
+          {
+            "id": "custom",
+            "name": "Our Mods",
+            "listing_url": "https://mods.example.com/c/valheim/api/v1/package-listing-index/",
+            "api_base": "https://mods.example.com"
+          }
+        ],
+        "mods": [],
+        "config": []
+      },
+      "valid": false,
+      "error": "cannot be a source id"
+    },
+    {
+      "name": "v2: the source custom without a listed source",
+      "community": "valheim",
+      "definition": {
+        "format": 2,
+        "community": "valheim",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [
+          {
+            "source": "custom",
+            "id": "A-B",
+            "version": "1",
+            "enabled": true
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "error": "does not list"
+    },
+    {
+      "name": "v2: an unknown field on a mod",
+      "community": "valheim",
+      "definition": {
+        "format": 2,
+        "community": "valheim",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [
+          {
+            "source": "thunderstore",
+            "id": "A-B",
+            "version": "1",
+            "enabled": true,
+            "folder": "x"
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "strata_reads": true,
+      "error": "unknown field"
+    },
+    {
+      "name": "v2: an ordered Conan Exiles pack with server settings",
+      "community": "conan-exiles",
+      "definition": {
+        "format": 2,
+        "community": "conan-exiles",
+        "ordered": true,
+        "environment": {
+          "edition": "enhanced"
+        },
+        "sources": [],
+        "mods": [
+          {
+            "source": "workshop",
+            "id": "880454836",
+            "version": "1733400000",
+            "enabled": true,
+            "name": "Pippi - User & Server Management",
+            "url": "https://steamcommunity.com/sharedfiles/filedetails/?id=880454836"
+          },
+          {
+            "source": "workshop",
+            "id": "3720915336",
+            "version": "1733500000",
+            "enabled": true,
+            "name": "Stacksize Plus"
+          }
+        ],
+        "config": [
+          {
+            "path": "server/ServerSettings.ini",
+            "sha256": "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+            "size": 120
+          },
+          {
+            "path": "server/Engine.ini",
+            "sha256": "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d",
+            "size": 120
+          },
+          {
+            "path": "server/Game.ini",
+            "sha256": "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+            "size": 120
+          }
+        ]
+      },
+      "valid": true,
+      "keys": [
+        "workshop:880454836",
+        "workshop:3720915336"
+      ]
+    },
+    {
+      "name": "v2: a workshop item with a file",
+      "community": "conan-exiles",
+      "definition": {
+        "format": 2,
+        "community": "conan-exiles",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [
+          {
+            "source": "workshop",
+            "id": "880454836",
+            "version": "1",
+            "enabled": true,
+            "file": "1"
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "error": "take no file"
+    },
+    {
+      "name": "v2: a workshop id with letters",
+      "community": "conan-exiles",
+      "definition": {
+        "format": 2,
+        "community": "conan-exiles",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [
+          {
+            "source": "workshop",
+            "id": "88045483a",
+            "version": "1",
+            "enabled": true
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "error": "not a valid workshop id"
+    },
+    {
+      "name": "v2: a workshop id of 21 digits",
+      "community": "conan-exiles",
+      "definition": {
+        "format": 2,
+        "community": "conan-exiles",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [
+          {
+            "source": "workshop",
+            "id": "111111111111111111111",
+            "version": "1",
+            "enabled": true
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "strata_reads": true,
+      "error": "not a valid workshop id"
+    },
+    {
+      "name": "v2: the same workshop item twice",
+      "community": "conan-exiles",
+      "definition": {
+        "format": 2,
+        "community": "conan-exiles",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [
+          {
+            "source": "workshop",
+            "id": "880454836",
+            "version": "1",
+            "enabled": true
+          },
+          {
+            "source": "workshop",
+            "id": "880454836",
+            "version": "2",
+            "enabled": true
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "error": "listed twice"
+    },
+    {
+      "name": "v2: a workshop link over http",
+      "community": "conan-exiles",
+      "definition": {
+        "format": 2,
+        "community": "conan-exiles",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [
+          {
+            "source": "workshop",
+            "id": "880454836",
+            "version": "1",
+            "enabled": true,
+            "url": "http://steamcommunity.com/sharedfiles/filedetails/?id=880454836"
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "strata_reads": true,
+      "error": "not an https link"
+    },
+    {
+      "name": "v2: a workshop link on another host",
+      "community": "conan-exiles",
+      "definition": {
+        "format": 2,
+        "community": "conan-exiles",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [
+          {
+            "source": "workshop",
+            "id": "880454836",
+            "version": "1",
+            "enabled": true,
+            "url": "https://steamcommunity.com.example/sharedfiles/filedetails/?id=880454836"
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "strata_reads": true,
+      "error": "not an https link"
+    },
+    {
+      "name": "v2: Conan settings outside server/",
+      "community": "conan-exiles",
+      "definition": {
+        "format": 2,
+        "community": "conan-exiles",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [],
+        "config": [
+          {
+            "path": "BepInEx/config/x.cfg",
+            "sha256": "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+            "size": 120
+          }
+        ]
+      },
+      "valid": false,
+      "error": "not a config file path"
+    },
+    {
+      "name": "v2: a thunderstore package in Conan Exiles",
+      "community": "conan-exiles",
+      "definition": {
+        "format": 2,
+        "community": "conan-exiles",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [
+          {
+            "source": "thunderstore",
+            "id": "A-B",
+            "version": "1",
+            "enabled": true
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "error": "cannot hold"
+    },
+    {
+      "name": "v2: an environment name with capitals",
+      "community": "conan-exiles",
+      "definition": {
+        "format": 2,
+        "community": "conan-exiles",
+        "ordered": false,
+        "environment": {
+          "Edition": "enhanced"
+        },
+        "sources": [],
+        "mods": [],
+        "config": []
+      },
+      "valid": false,
+      "strata_reads": true,
+      "error": "environment name"
+    },
+    {
+      "name": "v2: an environment value longer than 64 characters",
+      "community": "conan-exiles",
+      "definition": {
+        "format": 2,
+        "community": "conan-exiles",
+        "ordered": false,
+        "environment": {
+          "edition": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        },
+        "sources": [],
+        "mods": [],
+        "config": []
+      },
+      "valid": false,
+      "strata_reads": true,
+      "error": "environment"
+    },
+    {
+      "name": "v2: more than 16 environment values",
+      "community": "conan-exiles",
+      "definition": {
+        "format": 2,
+        "community": "conan-exiles",
+        "ordered": false,
+        "environment": {
+          "key_a": "x",
+          "key_b": "x",
+          "key_c": "x",
+          "key_d": "x",
+          "key_e": "x",
+          "key_f": "x",
+          "key_g": "x",
+          "key_h": "x",
+          "key_i": "x",
+          "key_j": "x",
+          "key_k": "x",
+          "key_l": "x",
+          "key_m": "x",
+          "key_n": "x",
+          "key_o": "x",
+          "key_p": "x",
+          "key_q": "x"
+        },
+        "sources": [],
+        "mods": [],
+        "config": []
+      },
+      "valid": false,
+      "strata_reads": true,
+      "error": "at most 16"
+    },
+    {
+      "name": "v2: RimWorld official content and Workshop mods with mod settings",
+      "community": "rimworld",
+      "definition": {
+        "format": 2,
+        "community": "rimworld",
+        "ordered": true,
+        "environment": {
+          "version": "1.5"
+        },
+        "sources": [],
+        "mods": [
+          {
+            "source": "official",
+            "id": "Ludeon.RimWorld",
+            "version": "1.5.4104",
+            "enabled": true,
+            "name": "Core"
+          },
+          {
+            "source": "official",
+            "id": "Ludeon.RimWorld.Royalty",
+            "version": "1.5.4104",
+            "enabled": true,
+            "name": "Royalty"
+          },
+          {
+            "source": "workshop",
+            "id": "2009463077",
+            "version": "1733000000",
+            "enabled": true,
+            "name": "Harmony"
+          }
+        ],
+        "config": [
+          {
+            "path": "Config/Mod_2009463077_HarmonyMod.xml",
+            "sha256": "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+            "size": 120
+          }
+        ]
+      },
+      "valid": true,
+      "keys": [
+        "official:ludeon.rimworld",
+        "official:ludeon.rimworld.royalty",
+        "workshop:2009463077"
+      ]
+    },
+    {
+      "name": "v2: RimWorld's ModsConfig.xml passes the server, which leaves narrower rules to Strata",
+      "community": "rimworld",
+      "definition": {
+        "format": 2,
+        "community": "rimworld",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [],
+        "config": [
+          {
+            "path": "Config/ModsConfig.xml",
+            "sha256": "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+            "size": 120
+          }
+        ]
+      },
+      "valid": true,
+      "strata_reads": false,
+      "keys": []
+    },
+    {
+      "name": "v2: official content with a file",
+      "community": "rimworld",
+      "definition": {
+        "format": 2,
+        "community": "rimworld",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [
+          {
+            "source": "official",
+            "id": "Ludeon.RimWorld",
+            "version": "1",
+            "enabled": true,
+            "file": "1"
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "error": "take no file"
+    },
+    {
+      "name": "v2: official content with a link",
+      "community": "rimworld",
+      "definition": {
+        "format": 2,
+        "community": "rimworld",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [
+          {
+            "source": "official",
+            "id": "Ludeon.RimWorld",
+            "version": "1",
+            "enabled": true,
+            "url": "https://store.steampowered.com/app/294100/"
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "strata_reads": true,
+      "error": "take no url"
+    },
+    {
+      "name": "v2: an official id with a space",
+      "community": "rimworld",
+      "definition": {
+        "format": 2,
+        "community": "rimworld",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [
+          {
+            "source": "official",
+            "id": "Ludeon RimWorld",
+            "version": "1",
+            "enabled": true
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "strata_reads": true,
+      "error": "not a valid official id"
+    },
+    {
+      "name": "v2: official ids that differ only in case",
+      "community": "rimworld",
+      "definition": {
+        "format": 2,
+        "community": "rimworld",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [
+          {
+            "source": "official",
+            "id": "Ludeon.RimWorld",
+            "version": "1",
+            "enabled": true
+          },
+          {
+            "source": "official",
+            "id": "ludeon.rimworld",
+            "version": "1",
+            "enabled": true
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "error": "listed twice"
+    },
+    {
+      "name": "v2: RimWorld settings outside Config/",
+      "community": "rimworld",
+      "definition": {
+        "format": 2,
+        "community": "rimworld",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [],
+        "config": [
+          {
+            "path": "Mods/Harmony/About/About.xml",
+            "sha256": "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+            "size": 120
+          }
+        ]
+      },
+      "valid": false,
+      "error": "not a config file path"
+    },
+    {
+      "name": "v2: a modrinth project in RimWorld",
+      "community": "rimworld",
+      "definition": {
+        "format": 2,
+        "community": "rimworld",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [
+          {
+            "source": "modrinth",
+            "id": "AANobbMI",
+            "version": "1",
+            "enabled": true,
+            "file": "tFw0iWAk"
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "error": "cannot hold"
+    },
+    {
+      "name": "v2: Minecraft with Modrinth, CurseForge, a resource pack and settings",
+      "community": "minecraft",
+      "definition": {
+        "format": 2,
+        "community": "minecraft",
+        "ordered": false,
+        "environment": {
+          "minecraft": "1.21.1",
+          "loader": "neoforge",
+          "loader_version": "21.1.268"
+        },
+        "sources": [],
+        "mods": [
+          {
+            "source": "modrinth",
+            "id": "AANobbMI",
+            "version": "mc1.21.1-0.6.0-neoforge",
+            "enabled": true,
+            "file": "tFw0iWAk",
+            "name": "Sodium",
+            "url": "https://modrinth.com/mod/sodium"
+          },
+          {
+            "source": "curseforge",
+            "id": "238222",
+            "version": "jei-1.21.1-neoforge-19.21.0.247.jar",
+            "enabled": true,
+            "file": "5846880",
+            "name": "Just Enough Items (JEI)",
+            "url": "https://www.curseforge.com/minecraft/mc-mods/jei"
+          },
+          {
+            "source": "modrinth",
+            "id": "238222",
+            "version": "1.0",
+            "enabled": true,
+            "file": "abc123",
+            "slot": "resourcepacks",
+            "name": "Same id, other kind"
+          },
+          {
+            "source": "curseforge",
+            "id": "60089",
+            "version": "Mouse Tweaks 2.26",
+            "enabled": false,
+            "file": "5338457",
+            "url": "https://curseforge.com/minecraft/mc-mods/mouse-tweaks"
+          }
+        ],
+        "config": [
+          {
+            "path": "config/jei/jei-client.ini",
+            "sha256": "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+            "size": 120
+          },
+          {
+            "path": "config/sodium-options.json",
+            "sha256": "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d",
+            "size": 120
+          },
+          {
+            "path": "config/fml.toml",
+            "sha256": "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+            "size": 120
+          },
+          {
+            "path": "config/neoforge-server.properties",
+            "sha256": "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+            "size": 120
+          },
+          {
+            "path": "config/some.json5",
+            "sha256": "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+            "size": 120
+          }
+        ]
+      },
+      "valid": true,
+      "keys": [
+        "modrinth:AANobbMI",
+        "curseforge:238222",
+        "modrinth:238222",
+        "curseforge:60089"
+      ]
+    },
+    {
+      "name": "v2: a CurseForge file name of 128 characters as the version",
+      "community": "minecraft",
+      "definition": {
+        "format": 2,
+        "community": "minecraft",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [
+          {
+            "source": "curseforge",
+            "id": "238222",
+            "version": "jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.jar",
+            "enabled": true,
+            "file": "5846880"
+          }
+        ],
+        "config": []
+      },
+      "valid": true,
+      "keys": [
+        "curseforge:238222"
+      ]
+    },
+    {
+      "name": "v2: a CurseForge mod without its file",
+      "community": "minecraft",
+      "definition": {
+        "format": 2,
+        "community": "minecraft",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [
+          {
+            "source": "curseforge",
+            "id": "238222",
+            "version": "1",
+            "enabled": true
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "error": "needs its file id"
+    },
+    {
+      "name": "v2: a CurseForge link on another site",
+      "community": "minecraft",
+      "definition": {
+        "format": 2,
+        "community": "minecraft",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [
+          {
+            "source": "curseforge",
+            "id": "238222",
+            "version": "1",
+            "enabled": true,
+            "file": "5846880",
+            "url": "https://modrinth.com/mod/jei"
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "strata_reads": true,
+      "error": "not an https link"
+    },
+    {
+      "name": "v2: a Modrinth file that is not base62",
+      "community": "minecraft",
+      "definition": {
+        "format": 2,
+        "community": "minecraft",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [
+          {
+            "source": "modrinth",
+            "id": "AANobbMI",
+            "version": "1",
+            "enabled": true,
+            "file": "tFw0-iWAk"
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "error": "not a valid modrinth file id"
+    },
+    {
+      "name": "v2: a Modrinth id longer than 16 characters",
+      "community": "minecraft",
+      "definition": {
+        "format": 2,
+        "community": "minecraft",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [
+          {
+            "source": "modrinth",
+            "id": "AAAAAAAAAAAAAAAAA",
+            "version": "1",
+            "enabled": true,
+            "file": "tFw0iWAk"
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "strata_reads": true,
+      "error": "not a valid modrinth id"
+    },
+    {
+      "name": "v2: a Modrinth project with a link to CurseForge",
+      "community": "minecraft",
+      "definition": {
+        "format": 2,
+        "community": "minecraft",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [
+          {
+            "source": "modrinth",
+            "id": "AANobbMI",
+            "version": "1",
+            "enabled": true,
+            "file": "tFw0iWAk",
+            "url": "https://www.curseforge.com/minecraft/mc-mods/sodium"
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "strata_reads": true,
+      "error": "not an https link"
+    },
+    {
+      "name": "v2: the same Modrinth project twice",
+      "community": "minecraft",
+      "definition": {
+        "format": 2,
+        "community": "minecraft",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [
+          {
+            "source": "modrinth",
+            "id": "AANobbMI",
+            "version": "1",
+            "enabled": true,
+            "file": "tFw0iWAk"
+          },
+          {
+            "source": "modrinth",
+            "id": "AANobbMI",
+            "version": "1",
+            "enabled": true,
+            "file": "zzzzzzzz"
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "error": "listed twice"
+    },
+    {
+      "name": "v2: a slot with capitals",
+      "community": "minecraft",
+      "definition": {
+        "format": 2,
+        "community": "minecraft",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [
+          {
+            "source": "modrinth",
+            "id": "AANobbMI",
+            "version": "1",
+            "enabled": true,
+            "file": "tFw0iWAk",
+            "slot": "ResourcePacks"
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "strata_reads": true,
+      "error": "slot"
+    },
+    {
+      "name": "v2: Minecraft settings outside config/",
+      "community": "minecraft",
+      "definition": {
+        "format": 2,
+        "community": "minecraft",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [],
+        "config": [
+          {
+            "path": "mods/sodium.toml",
+            "sha256": "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+            "size": 120
+          }
+        ]
+      },
+      "valid": false,
+      "error": "not a config file path"
+    },
+    {
+      "name": "v2: a settings file with an extension not shared",
+      "community": "minecraft",
+      "definition": {
+        "format": 2,
+        "community": "minecraft",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [],
+        "config": [
+          {
+            "path": "config/x.jar",
+            "sha256": "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+            "size": 120
+          }
+        ]
+      },
+      "valid": false,
+      "error": "not a config file path"
+    },
+    {
+      "name": "v2: a nexus mod in Minecraft",
+      "community": "minecraft",
+      "definition": {
+        "format": 2,
+        "community": "minecraft",
+        "ordered": false,
+        "environment": {},
+        "sources": [],
+        "mods": [
+          {
+            "source": "nexus",
+            "id": "189",
+            "version": "1",
+            "enabled": true,
+            "file": "4511"
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "error": "cannot hold"
+    }
+  ]
+}

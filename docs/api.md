@@ -141,6 +141,11 @@ All paths start with `/api/v2`. Responses are JSON unless noted.
 | `categories` | array | `{"name", "slug", "package_count"}`; configured categories first, then any others packages use |
 | `listing_url` | string | the v1 listing index, for mod managers |
 | `packages_url` | string | this community's package list in v2 |
+| `packages` | boolean | whether the community serves packages; when `false` it holds only modpacks, and its v1 listing answers `404` |
+| `modpacks` | object | what its modpacks may hold: `formats` (the [definition formats](#definitions) a push may use), `mod_kinds` and `config_dirs` |
+| `strata_modpacks` | boolean | whether Strata follows this community's modpacks |
+| `nexus_domain` | string or null | the game's name in Nexus Mods addresses |
+| `steam_app_id` | number or null | the game's Steam app id |
 
 **Package**
 
@@ -450,9 +455,29 @@ adds are installed, mods it drops are removed, and settings the subscriber chang
 author changed the same setting.
 
 Modpacks belong to an owner (a team), like packages, and live in a community. The site lists them at
-`/c/{community}/modpacks/`, with a page per modpack showing its mods, settings files and the changes of each revision.
+`/c/{community}/modpacks/`, with a page per modpack showing its mods, the game it is made for, its settings files and
+the changes of each revision.
 
 ### Definitions
+
+A definition comes in one of two formats, named by its `format` field. Format 1 holds Thunderstore-style packages and
+Nexus mods; format 2 also holds Steam Workshop items, CurseForge and Modrinth projects and official content, a load order
+and the game's environment. A community's `modpacks.formats` says which formats a push may use; a client that finds no
+`modpacks` (an older server) uses format 1. Revisions are returned in the format they were pushed in, so a client reads
+both.
+
+| Community | `mod_kinds` | `config_dirs` | `formats` |
+| --- | --- | --- | --- |
+| `valheim` | `thunderstore`, `hexium`, `nexus`, `custom` | `BepInEx/config/` | 1, 2 |
+| `conan-exiles` | `workshop` | `server/` | 2 |
+| `rimworld` | `workshop`, `official` | `Config/` | 2 |
+| `minecraft` | `modrinth`, `curseforge` | `config/` | 2 |
+| any other | `thunderstore`, `hexium`, `nexus`, `custom` | `BepInEx/config/` | 1 |
+
+The server's config can change these per community ([Configuration](configuration.md#modpacks)). Format 1 is taken
+only where every kind fits it, and format 2 only where Strata follows the community's modpacks.
+
+#### Format 1
 
 ```json
 {
@@ -479,18 +504,92 @@ Modpacks belong to an owner (a team), like packages, and live in a community. Th
 | --- | --- |
 | `format` | `1` |
 | `community` | the community the pack is pushed to |
-| `sources` | mod sources other than `thunderstore`, `hexium` and `nexus`, which every client knows. `id` (`a-z`, `0-9`, `-`) only names the source inside this definition; clients recognise it by `listing_url`. URLs are https, or plain http for this server or `localhost` |
+| `sources` | mod sources other than `thunderstore`, `hexium` and `nexus`, which every client knows. `id` (`a-z`, `0-9`, `-`, not a [reserved name](#keys-sources-and-settings-files)) only names the source inside this definition; clients recognise it by `listing_url`. URLs are https, or plain http for this server or `localhost` |
 | `mods[].source` | `thunderstore`, `hexium`, `nexus`, or an id from `sources` |
 | `mods[].name` | `Owner-Name`; for `nexus`, the folder the mod installs into |
 | `mods[].version` | the exact version (for `nexus`, the file's version text) |
 | `mods[].enabled` | whether the mod is switched on |
 | `mods[].mod_id`, `file_id` | `nexus` only: the mod and the exact file |
 | `mods[].display_name` | optional, shown instead of `name` |
-| `config[].path` | under `BepInEx/config/`, with `/`, ending in `.cfg`, `.yml`, `.yaml`, `.json`, `.txt` or `.ini` |
+| `config[].path` | see [Settings files](#settings-files) |
 | `config[].sha256`, `size` | the file's content, stored once under that hash (see [Config files](#config-files)) |
 
-A definition holds at most 1000 mods (each once: by name, or a `nexus` mod by `mod_id`) and 2000 settings files of at
-most 8 MiB each and 64 MiB together. Unknown fields are refused, so a definition is stored exactly as it was checked.
+#### Format 2
+
+```json
+{
+  "format": 2,
+  "community": "minecraft",
+  "ordered": false,
+  "environment": {"minecraft": "1.21.1", "loader": "neoforge", "loader_version": "21.1.268"},
+  "sources": [],
+  "mods": [
+    {"source": "modrinth", "id": "AANobbMI", "file": "tFw0iWAk", "version": "mc1.21.1-0.6.0-neoforge",
+     "name": "Sodium", "enabled": true},
+    {"source": "curseforge", "id": "238222", "file": "5846880", "version": "jei-1.21.1-neoforge-19.21.0.247.jar",
+     "name": "Just Enough Items", "enabled": true, "url": "https://www.curseforge.com/minecraft/mc-mods/jei"}
+  ],
+  "config": [
+    {"path": "config/jei/jei-client.ini", "sha256": "9f2c…", "size": 2210}
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `format` | `2` |
+| `community` | the community the pack is pushed to |
+| `ordered` | optional, `false` by default; `true` means the order of `mods` is the load order |
+| `environment` | optional: at most 16 pairs of a name (`a-z` and `_`, at most 32) and a value (at most 64 characters). Conan Exiles uses `edition`; RimWorld `version` (the game's major.minor); Minecraft `minecraft`, `loader` and `loader_version` |
+| `sources` | as in format 1 |
+| `mods[].source` | a kind below, or an id from `sources` (kind `custom`) |
+| `mods[].id`, `file` | by kind, below |
+| `mods[].version` | what the user sees, at most 128 characters; for Workshop items, the update time |
+| `mods[].enabled` | whether the mod is switched on |
+| `mods[].name` | optional display name, at most 128 characters |
+| `mods[].slot` | optional, `a-z`, at most 32: where the file goes when it is not a mod (Minecraft: `resourcepacks`, `shaderpacks`) |
+| `mods[].url` | optional, at most 500 characters: an https link to the mod on its kind's own site |
+| `config` | as in format 1 |
+
+| Kind | `id` | `file` | `url` host |
+| --- | --- | --- | --- |
+| `thunderstore`, `hexium`, `custom` | `Owner-Name` | none | `thunderstore.io` (Thunderstore only) |
+| `nexus` | the mod id (digits) | the file id (digits) | `nexusmods.com`, `www.nexusmods.com` |
+| `workshop` | the item id (at most 20 digits) | none: Workshop items cannot be pinned | `steamcommunity.com` |
+| `curseforge` | the project id (digits) | the file id (digits) | `curseforge.com`, `www.curseforge.com` |
+| `modrinth` | the project id (1 to 16 of `A-Z`, `a-z`, `0-9`) | the version id (same) | `modrinth.com` |
+| `official` | the content's package id (`A-Z`, `a-z`, `0-9`, `.`, `_`, `-`, at most 128), such as RimWorld's `Ludeon.RimWorld.Royalty` | none: it is not downloaded | none |
+
+Number ids are at most 20 digits. `file` names the exact file to download, so it is required for the kinds that have
+one and refused for the others.
+
+#### Keys, sources and settings files
+
+A mod is known across revisions by its **key**, and no two mods of a definition may share one:
+
+| Kind | Key |
+| --- | --- |
+| `thunderstore`, `hexium`, `custom` | the id (format 1: `name`) in lowercase |
+| `nexus` | `nexus:{id}` (format 1: `nexus:{mod_id}`) |
+| `workshop`, `curseforge`, `modrinth` | `{kind}:{id}` |
+| `official` | `official:{id in lowercase}` |
+
+The same pack written in either format therefore has the same keys. Strata uses the same rule.
+
+No custom source may use the id `thunderstore`, `hexium`, `nexus`, `workshop`, `curseforge`, `modrinth`, `official`,
+`local` or `custom`.
+
+<a id="settings-files"></a>Each settings file's `path` is relative to the profile, with `/`, under one of the
+community's `config_dirs`, and ends in `.cfg`, `.ini`, `.json`, `.json5`, `.toml`, `.properties`, `.yml`, `.yaml`,
+`.txt` or `.xml`. No part of it may be empty, `.` or `..`, or end in a space or dot, and it may not hold `\`, `:`, `*`,
+`?`, `"`, `<`, `>` or `|`. Strata narrows this per game, for example to RimWorld's `Config/Mod_*.xml`.
+
+A definition holds at most 1000 mods and 2000 settings files of at most 8 MiB each and 64 MiB together. Unknown fields
+are refused, so a definition is stored exactly as it was checked.
+`tests/fixtures/modpack-definitions.json` lists valid and invalid definitions of both formats; Strata keeps the same
+file and checks itself against it. A case's `strata_reads` marks where Strata differs: it leaves to the server the rules
+that keep nothing it applies safe, and a game may refuse settings files the server takes, such as RimWorld's
+`ModsConfig.xml`.
 
 ### Reading modpacks
 
@@ -535,7 +634,7 @@ The token must be allowed to publish for the owner, as for packages; owner and n
 | Status | When |
 | --- | --- |
 | `201` | stored: `{"revision": 7, "page_url": "…"}` |
-| `400` | the definition, changelog or description is invalid; `error` says what |
+| `400` | the definition, changelog or description is invalid, or the community does not take the definition's format; `error` says what |
 | `401`, `403` | as for [publishing](#responses) |
 | `404` | the community does not exist, or `base_revision` names a modpack that does not |
 | `409` | someone pushed since `base_revision`, or the modpack exists and `base_revision` was `null`: `{"error": "…", "latest": 7}` |

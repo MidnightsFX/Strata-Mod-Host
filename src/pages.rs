@@ -5,7 +5,7 @@ use std::sync::{Arc, LazyLock};
 use axum::Router;
 use axum::extract::{Path, Query, State};
 use axum::http::{StatusCode, header};
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::get;
 use chrono::{DateTime, Utc};
 use maud::{DOCTYPE, Markup, PreEscaped, html};
@@ -194,7 +194,7 @@ fn day(t: DateTime<Utc>) -> String {
 
 async fn home(State(state): State<Arc<AppState>>, MaybeViewer(viewer): MaybeViewer) -> Response {
     let index = state.index();
-    let strata_community = index.communities.iter().map(|c| c.id.as_str()).find(|c| strata::supports(c));
+    let strata_community = index.communities.iter().find(|c| strata::adds_source(c));
     let body = html! {
         section.intro {
             h1.sr { (state.config.site_name) }
@@ -210,7 +210,11 @@ async fn home(State(state): State<Arc<AppState>>, MaybeViewer(viewer): MaybeView
 }
 
 /// Each community as its game's cover art with a few numbers, linking to `href`.
-pub fn game_cards(state: &AppState, communities: &[Community], href: impl Fn(&Community) -> String) -> Markup {
+pub fn game_cards<'a>(
+    state: &AppState,
+    communities: impl IntoIterator<Item = &'a Community>,
+    href: impl Fn(&Community) -> String,
+) -> Markup {
     html! {
         ul.games {
             @for c in communities {
@@ -225,9 +229,11 @@ pub fn game_cards(state: &AppState, communities: &[Community], href: impl Fn(&Co
                     }
                     h3 { a href=(href(c)) { (c.name) } }
                     p.stats {
-                        (stat(Icon::Package, compact(c.packages.len() as u64), "Packages"))
-                        (stat(Icon::Download, compact(downloads), "Downloads"))
-                        @if modpacks > 0 { (stat(Icon::Modpack, compact(modpacks as u64), "Modpacks")) }
+                        @if c.serves_packages {
+                            (stat(Icon::Package, compact(c.packages.len() as u64), "Packages"))
+                            (stat(Icon::Download, compact(downloads), "Downloads"))
+                        }
+                        @if modpacks > 0 || !c.serves_packages { (stat(Icon::Modpack, compact(modpacks as u64), "Modpacks")) }
                     }
                 }
             }
@@ -252,13 +258,15 @@ pub fn community_hero(state: &AppState, c: &Community) -> Markup {
                 div {
                     h1 { (c.name) }
                     p.stats {
-                        (stat(Icon::Package, compact(c.packages.len() as u64), "Packages"))
-                        (stat(Icon::Download, compact(downloads), "Downloads"))
-                        @if modpacks > 0 { (stat(Icon::Modpack, compact(modpacks as u64), "Modpacks")) }
+                        @if c.serves_packages {
+                            (stat(Icon::Package, compact(c.packages.len() as u64), "Packages"))
+                            (stat(Icon::Download, compact(downloads), "Downloads"))
+                        }
+                        @if modpacks > 0 || !c.serves_packages { (stat(Icon::Modpack, compact(modpacks as u64), "Modpacks")) }
                         @if let Some(url) = &c.discord_url { a href=(url) rel="nofollow noopener" { "Discord" } }
                         @if let Some(url) = &c.wiki_url { a href=(url) rel="nofollow noopener" { "Wiki" } }
                     }
-                    (strata::buttons(state, Some(&c.id)))
+                    (strata::buttons(state, Some(c)))
                 }
             }
         }
@@ -295,6 +303,9 @@ async fn community_page(
     let Some(community) = index.community(&c) else {
         return not_found(&state, viewer.as_ref(), &format!("There is no community {c}."));
     };
+    if !community.serves_packages {
+        return Redirect::to(&state.urls.modpacks_page(&c)).into_response();
+    }
     let sort = query.sort.as_deref().and_then(Sort::parse).unwrap_or_default();
     let page = query.page.as_deref().and_then(|p| p.parse().ok()).filter(|&p| p >= 1).unwrap_or(1);
     let category = Some(query.category.as_str()).filter(|s| !s.is_empty());

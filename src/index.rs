@@ -17,8 +17,9 @@ use sha2::{Digest, Sha256};
 use tracing::{info, warn};
 use uuid::Uuid;
 
-use crate::config::{CommunityConfig, Config, is_community_id};
+use crate::config::{CommunityConfig, Config, is_community_id, strata_game};
 use crate::metadata::{self, Metadata, PackageMeta};
+use crate::modpacks::{DEFAULT_CONFIG_DIR, DEFAULT_KINDS, PackRules};
 use crate::package::{PackageFile, read_package_file};
 use crate::urls::Urls;
 use crate::{art, v1};
@@ -40,6 +41,11 @@ pub struct Community {
     pub discord_url: Option<String>,
     pub wiki_url: Option<String>,
     pub steam_app_id: Option<u32>,
+    /// Off for a community that only holds modpacks: it has no package listing, uploads or package pages.
+    pub serves_packages: bool,
+    pub strata_modpacks: bool,
+    pub nexus_domain: Option<String>,
+    pub modpacks: PackRules,
     pub categories: Vec<Category>,
     /// Listing order: pinned first, then most recently updated.
     pub packages: Vec<Package>,
@@ -229,6 +235,7 @@ struct Stamp {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Listing {
     id: String,
+    packages: bool,
     zips: Vec<Stamp>,
     metadata: Option<Stamp>,
 }
@@ -286,7 +293,12 @@ impl Scanner {
             .into_iter()
             .map(|id| {
                 let dir = self.config.packages_dir.join(&id);
-                Listing { zips: zip_stamps(&dir), metadata: stamp(&dir.join(metadata::FILE_NAME)), id }
+                let packages = self.config.community(&id).and_then(|c| c.packages).unwrap_or_else(|| dir.is_dir());
+                if packages {
+                    Listing { zips: zip_stamps(&dir), metadata: stamp(&dir.join(metadata::FILE_NAME)), packages, id }
+                } else {
+                    Listing { zips: Vec::new(), metadata: None, packages, id }
+                }
             })
             .collect();
         (listings, ignored)
@@ -400,15 +412,35 @@ impl Scanner {
         let v1_index = gzip(&serde_json::to_vec(&chunk_urls).expect("strings serialize")).into();
 
         let known = art::known(&listing.id);
+        let game = strata_game(&listing.id);
+        let strata_modpacks = cfg.and_then(|c| c.strata_modpacks).unwrap_or(game.is_some());
+        let mod_kinds = cfg
+            .and_then(|c| c.mod_kinds.clone())
+            .or_else(|| game.map(|g| g.mod_kinds.to_vec()))
+            .unwrap_or_else(|| DEFAULT_KINDS.to_vec());
+        let config_dirs = cfg
+            .and_then(|c| c.config_dirs.clone())
+            .or_else(|| game.map(|g| g.config_dirs.iter().map(|d| d.to_string()).collect()))
+            .unwrap_or_else(|| vec![DEFAULT_CONFIG_DIR.to_string()]);
         Community {
             id: listing.id.clone(),
             name: cfg
                 .and_then(|c| c.name.clone())
+                .or_else(|| game.map(|g| g.name.to_string()))
                 .or_else(|| known.map(|(name, _)| name.to_string()))
                 .unwrap_or_else(|| listing.id.clone()),
             discord_url: cfg.and_then(|c| c.discord_url.clone()),
             wiki_url: cfg.and_then(|c| c.wiki_url.clone()),
-            steam_app_id: cfg.and_then(|c| c.steam_app_id).or(known.map(|(_, app)| app)),
+            steam_app_id: cfg
+                .and_then(|c| c.steam_app_id)
+                .or_else(|| game.and_then(|g| g.steam_app_id))
+                .or(known.map(|(_, app)| app)),
+            serves_packages: listing.packages,
+            strata_modpacks,
+            nexus_domain: cfg
+                .and_then(|c| c.nexus_domain.clone())
+                .or_else(|| game.and_then(|g| g.nexus_domain).map(str::to_string)),
+            modpacks: PackRules::new(mod_kinds, config_dirs, strata_modpacks),
             categories,
             packages,
             by_id,

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Deserializer};
 
 use crate::manifest::is_name;
+use crate::modpacks::Kind;
 
 pub const DOCS_URL: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/blob/master/docs/api.md");
 
@@ -160,6 +161,70 @@ pub struct CommunityConfig {
     pub default_owner: Option<String>,
     /// Where the game art comes from; known games need none.
     pub steam_app_id: Option<u32>,
+    /// Whether the community serves packages; defaults to whether its folder exists.
+    pub packages: Option<bool>,
+    /// Whether Strata follows this community's modpacks, which format 2 and the subscribe button need.
+    pub strata_modpacks: Option<bool>,
+    pub mod_kinds: Option<Vec<Kind>>,
+    /// Folders, relative to the profile and ending in `/`, whose settings files modpacks may share.
+    pub config_dirs: Option<Vec<String>>,
+    /// The game's name in Nexus Mods addresses (`nexusmods.com/{domain}/mods/{id}`).
+    pub nexus_domain: Option<String>,
+}
+
+/// A game Strata follows modpacks for. Its community takes these defaults; config entries override them.
+pub struct StrataGame {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub steam_app_id: Option<u32>,
+    pub mod_kinds: &'static [Kind],
+    pub config_dirs: &'static [&'static str],
+    pub nexus_domain: Option<&'static str>,
+    /// Whether Strata also installs packages from mod servers for this game, which the add-source button offers.
+    pub installs_packages: bool,
+}
+
+pub const STRATA_GAMES: &[StrataGame] = &[
+    StrataGame {
+        id: "valheim",
+        name: "Valheim",
+        steam_app_id: Some(892970),
+        mod_kinds: &[Kind::Thunderstore, Kind::Hexium, Kind::Nexus, Kind::Custom],
+        config_dirs: &["BepInEx/config/"],
+        nexus_domain: Some("valheim"),
+        installs_packages: true,
+    },
+    StrataGame {
+        id: "conan-exiles",
+        name: "Conan Exiles",
+        steam_app_id: Some(440900),
+        mod_kinds: &[Kind::Workshop],
+        config_dirs: &["server/"],
+        nexus_domain: Some("conanexiles"),
+        installs_packages: false,
+    },
+    StrataGame {
+        id: "rimworld",
+        name: "RimWorld",
+        steam_app_id: Some(294100),
+        mod_kinds: &[Kind::Workshop, Kind::Official],
+        config_dirs: &["Config/"],
+        nexus_domain: Some("rimworld"),
+        installs_packages: false,
+    },
+    StrataGame {
+        id: "minecraft",
+        name: "Minecraft",
+        steam_app_id: None,
+        mod_kinds: &[Kind::Modrinth, Kind::Curseforge],
+        config_dirs: &["config/"],
+        nexus_domain: None,
+        installs_packages: false,
+    },
+];
+
+pub fn strata_game(id: &str) -> Option<&'static StrataGame> {
+    STRATA_GAMES.iter().find(|g| g.id == id)
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -268,6 +333,23 @@ impl Config {
             {
                 return Err(format!("default_owner {owner:?} may only use letters, digits and _"));
             }
+            if c.mod_kinds.as_ref().is_some_and(Vec::is_empty) {
+                return Err(format!("community {}: mod_kinds needs at least one kind", c.identifier));
+            }
+            if let Some(dirs) = &c.config_dirs
+                && (dirs.is_empty() || !dirs.iter().all(|d| is_config_dir(d)))
+            {
+                return Err(format!(
+                    "community {}: config_dirs are relative folders with `/`, each ending in `/`",
+                    c.identifier
+                ));
+            }
+            if let Some(domain) = &c.nexus_domain
+                && !((1..=64).contains(&domain.len())
+                    && domain.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()))
+            {
+                return Err(format!("community {}: nexus_domain may only use a-z and 0-9", c.identifier));
+            }
         }
         let mut tokens = HashSet::new();
         for p in &self.publishers {
@@ -356,6 +438,13 @@ fn parse(text: &str) -> Result<Config, serde_yaml_ng::Error> {
     Ok(serde_yaml_ng::from_str::<Option<Config>>(text)?.unwrap_or_default())
 }
 
+fn is_config_dir(s: &str) -> bool {
+    let Some(folder) = s.strip_suffix('/') else { return false };
+    s.len() <= 200
+        && !s.chars().any(|c| c.is_control() || matches!(c, '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+        && folder.split('/').all(|part| !part.is_empty() && part != "." && part != ".." && !part.ends_with([' ', '.']))
+}
+
 pub fn is_community_id(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
@@ -434,6 +523,33 @@ mod tests {
         assert_eq!(check("").unwrap().docs_url, DOCS_URL);
         assert_eq!(check("docs_url: ''").unwrap().docs_url, "");
         assert!(check("docs_url: docs/api.md").is_err());
+    }
+
+    #[test]
+    fn community_modpack_settings() {
+        let ok = check(
+            "communities: [{ identifier: g, packages: false, strata_modpacks: true, mod_kinds: [workshop, modrinth], config_dirs: [Saved/Config/, mods/], nexus_domain: mygame }]",
+        )
+        .unwrap();
+        let g = ok.community("g").unwrap();
+        assert_eq!(g.mod_kinds, Some(vec![Kind::Workshop, Kind::Modrinth]));
+        assert_eq!((g.packages, g.strata_modpacks), (Some(false), Some(true)));
+        for bad in [
+            "mod_kinds: []",
+            "mod_kinds: [steam]",
+            "config_dirs: []",
+            "config_dirs: [config]",
+            "config_dirs: [/etc/]",
+            "config_dirs: [a/../b/]",
+            "config_dirs: ['C:/x/']",
+            "nexus_domain: My Game",
+            "nexus_domain: my-game",
+        ] {
+            assert!(check(&format!("communities: [{{ identifier: g, {bad} }}]")).is_err(), "{bad}");
+        }
+        for game in STRATA_GAMES {
+            assert!(game.config_dirs.iter().all(|d| is_config_dir(d)), "{}", game.id);
+        }
     }
 
     #[test]

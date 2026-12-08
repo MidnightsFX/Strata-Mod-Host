@@ -62,12 +62,16 @@ config file and sign-in settings.
 
 ### Adding a game
 
-Any folder under `packages/` already serves a game's mods. A PR for a new game turns on Strata for it:
+Any folder under `packages/` already serves a game's mods, and a community entry can describe its modpacks
+([Configuration](docs/configuration.md#modpacks)). A PR for a new game makes that the default for everyone:
 
 1. Check that [Strata](https://github.com/MidnightsFX/Strata-ModManager) supports the game.
-2. Add the game's community id, as Strata names it (for example `lethal-company`), to `COMMUNITIES` in
-   [src/strata.rs](src/strata.rs).
-3. Modpacks share only settings under `BepInEx/config/` ([src/modpacks.rs](src/modpacks.rs)). If the game's mods keep
-   theirs elsewhere, handle that in the same PR.
+2. Add the game to `STRATA_GAMES` in [src/config.rs](src/config.rs): its community id as Strata names it (for example
+   `lethal-company`), its name and Steam app id, the kinds of mods its modpacks hold, the folders whose settings they
+   share, its Nexus Mods domain, and whether Strata installs its packages from mod servers (which turns on the Add to
+   Strata button).
+3. Add the game to the communities of
+   [tests/fixtures/modpack-definitions.json](tests/fixtures/modpack-definitions.json), which Strata's tests read too,
+   and to the community table in [docs/api.md](docs/api.md#definitions).
 4. Run `cargo test` and `cargo clippy --all-targets`.
 5. Open the PR against `master`, naming the game, its community id and the Strata release that supports it.

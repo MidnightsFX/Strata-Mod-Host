@@ -1,5 +1,6 @@
 //! The site's modpack pages: a community's modpacks, and one modpack with its mods, config files and history.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::Router;
@@ -15,7 +16,7 @@ use crate::account::date;
 use crate::auth::{MaybeViewer, Viewer, check_form, csrf_field, require, see_other};
 use crate::db::{Modpack, ModpackSort};
 use crate::index::Community;
-use crate::modpacks::{Definition, Diff, ModRef, diff};
+use crate::modpacks::{Definition, Diff, Entry, Kind, View, diff};
 use crate::pages::{self, human_size, render_markdown};
 use crate::server::AppState;
 use crate::strata;
@@ -37,16 +38,18 @@ pub enum Tab {
     Modpacks,
 }
 
-/// Switches between a community's packages and its modpacks.
+/// Switches between a community's packages and its modpacks; a community without packages has only modpacks.
 pub fn tabs(state: &AppState, c: &Community, current: Tab) -> Markup {
     let modpacks = state.db.modpack_count(&c.id).unwrap_or(0);
     html! {
-        nav.tabs {
-            a href=(state.urls.community_page(&c.id)) aria-current=[(current == Tab::Packages).then_some("page")] {
-                "Packages (" (c.packages.len()) ")"
-            }
-            a href=(state.urls.modpacks_page(&c.id)) aria-current=[(current == Tab::Modpacks).then_some("page")] {
-                "Modpacks (" (modpacks) ")"
+        @if c.serves_packages {
+            nav.tabs {
+                a href=(state.urls.community_page(&c.id)) aria-current=[(current == Tab::Packages).then_some("page")] {
+                    "Packages (" (c.packages.len()) ")"
+                }
+                a href=(state.urls.modpacks_page(&c.id)) aria-current=[(current == Tab::Modpacks).then_some("page")] {
+                    "Modpacks (" (modpacks) ")"
+                }
             }
         }
     }
@@ -140,16 +143,26 @@ fn package_parts(name: &str) -> (&str, &str) {
 }
 
 /// Where a mod comes from, and a link to its page there when there is one.
-fn mod_source(state: &AppState, c: &Community, def: &Definition, m: &ModRef) -> (String, Option<String>) {
-    let (owner, name) = package_parts(&m.name);
-    match m.source.as_str() {
-        "thunderstore" => {
-            ("Thunderstore".into(), Some(format!("https://thunderstore.io/c/{}/p/{owner}/{name}/", c.id)))
+fn mod_source(state: &AppState, c: &Community, view: &View, m: &Entry) -> (String, Option<String>) {
+    let id = &m.id;
+    match m.kind {
+        Kind::Thunderstore => {
+            let (owner, name) = package_parts(id);
+            (m.kind.label().into(), Some(format!("https://thunderstore.io/c/{}/p/{owner}/{name}/", c.id)))
         }
-        "hexium" => ("Hexium".into(), None),
-        "nexus" => ("Nexus Mods".into(), m.mod_id.map(|id| format!("https://www.nexusmods.com/{}/mods/{id}", c.id))),
-        id => {
-            let source = def.sources.iter().find(|s| s.id == id);
+        Kind::Nexus => {
+            let link = c.nexus_domain.as_ref().map(|domain| format!("https://www.nexusmods.com/{domain}/mods/{id}"));
+            (m.kind.label().into(), link)
+        }
+        Kind::Workshop => {
+            (m.kind.label().into(), Some(format!("https://steamcommunity.com/sharedfiles/filedetails/?id={id}")))
+        }
+        Kind::Modrinth => (m.kind.label().into(), Some(format!("https://modrinth.com/project/{id}"))),
+        Kind::Curseforge => (m.kind.label().into(), m.url.clone()),
+        Kind::Hexium | Kind::Official => (m.kind.label().into(), None),
+        Kind::Custom => {
+            let (owner, name) = package_parts(id);
+            let source = view.sources.iter().find(|s| s.id == m.source);
             let here = source.is_some_and(|s| s.listing_url.starts_with(&state.urls.community_page(&c.id)));
             let link = here
                 .then(|| c.package(owner, name))
@@ -158,15 +171,56 @@ fn mod_source(state: &AppState, c: &Community, def: &Definition, m: &ModRef) -> 
             let label = match source {
                 Some(_) if here => format!("{} (this server)", state.config.site_name),
                 Some(s) => s.name.clone(),
-                None => id.to_string(),
+                None => m.source.clone(),
             };
             (label, link)
         }
     }
 }
 
+/// The game a pack is made for, such as "Minecraft 1.21.1 · NeoForge 21.1.268".
+fn environment_line(community: &str, environment: &BTreeMap<String, String>) -> Option<String> {
+    let mut rest = environment.clone();
+    let mut parts = Vec::new();
+    match community {
+        "minecraft" => {
+            if let Some(v) = rest.remove("minecraft") {
+                parts.push(format!("Minecraft {v}"));
+            }
+            if let Some(loader) = rest.remove("loader") {
+                let name = match loader.as_str() {
+                    "neoforge" => "NeoForge".to_string(),
+                    other => capitalized(other),
+                };
+                parts.push(match rest.remove("loader_version") {
+                    Some(v) => format!("{name} {v}"),
+                    None => name,
+                });
+            }
+        }
+        "conan-exiles" => {
+            if let Some(edition) = rest.remove("edition") {
+                parts.push(format!("{} edition", capitalized(&edition)));
+            }
+        }
+        "rimworld" => {
+            if let Some(v) = rest.remove("version") {
+                parts.push(format!("RimWorld {v}"));
+            }
+        }
+        _ => {}
+    }
+    parts.extend(rest.iter().map(|(k, v)| format!("{k}: {v}")));
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+fn capitalized(s: &str) -> String {
+    let mut chars = s.chars();
+    chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
+}
+
 fn diff_list(d: &Diff) -> Markup {
-    let names = |mods: &[&ModRef]| mods.iter().map(|m| m.label().to_string()).collect::<Vec<_>>().join(", ");
+    let names = |mods: &[&Entry]| mods.iter().map(|m| m.label().to_string()).collect::<Vec<_>>().join(", ");
     html! {
         ul.diff {
             @if !d.added.is_empty() { li { "Added " (names(&d.added)) } }
@@ -174,6 +228,10 @@ fn diff_list(d: &Diff) -> Markup {
             @for (old, new) in &d.updated { li { "Updated " (new.label()) " " (old.version) " → " (new.version) } }
             @if !d.switched_on.is_empty() { li { "Switched on " (names(&d.switched_on)) } }
             @if !d.switched_off.is_empty() { li { "Switched off " (names(&d.switched_off)) } }
+            @if d.reordered { li { "Changed the load order" } }
+            @for (name, old, new) in &d.environment {
+                li { "Changed " (name) " " (old.unwrap_or("(none)")) " → " (new.unwrap_or("(none)")) }
+            }
             @if !d.files_changed.is_empty() { li { "Changed settings in " (d.files_changed.join(", ")) } }
             @if !d.files_added.is_empty() { li { "Added settings files " (d.files_added.join(", ")) } }
             @if !d.files_removed.is_empty() { li { "Stopped sharing " (d.files_removed.join(", ")) } }
@@ -213,7 +271,7 @@ async fn modpack_page(
             return pages::message(&state, viewer.as_ref(), StatusCode::INTERNAL_SERVER_ERROR, "Modpack", text);
         }
     };
-    let defs: Vec<Option<Definition>> = revisions.iter().map(|r| serde_json::from_str(&r.definition).ok()).collect();
+    let defs: Vec<Option<View>> = revisions.iter().map(|r| Definition::stored(&r.definition)).collect();
     let Some(Some(latest)) = defs.first() else {
         return pages::message(
             &state,
@@ -238,12 +296,13 @@ async fn modpack_page(
                 p.by { "by " (pack.owner) }
                 @if !pack.description.is_empty() { p.desc { (pack.description) } }
                 p.actions {
-                    @if strata::supports(&c) {
+                    @if community.strata_modpacks {
                         a.button href=(strata::modpack_link(&state, &c, &pack.owner, &pack.name))
                             title="Opens Strata, which makes a profile that follows this modpack" { "Subscribe in Strata" }
                     }
                     span.muted { "Revision " (pack.latest) " · updated " (date(pack.updated)) }
                 }
+                @if let Some(line) = environment_line(&c, &latest.environment) { p { "For " (line) } }
             }
         }
         section {
@@ -251,12 +310,14 @@ async fn modpack_page(
             @if latest.mods.is_empty() {
                 p.muted { "None." }
             } @else {
+                @if latest.ordered { p.muted { "Mods load in this order." } }
                 table.mods {
-                    thead { tr { th { "Mod" } th { "Version" } th { "From" } } }
+                    thead { tr { @if latest.ordered { th { "#" } } th { "Mod" } th { "Version" } th { "From" } } }
                     tbody {
-                        @for m in &latest.mods {
+                        @for (i, m) in latest.mods.iter().enumerate() {
                             @let (source, link) = mod_source(&state, community, latest, m);
                             tr {
+                                @if latest.ordered { td.muted { (i + 1) } }
                                 td {
                                     @match link {
                                         Some(href) => { a href=(href) rel="nofollow noopener" { (m.label()) } }
@@ -280,7 +341,7 @@ async fn modpack_page(
                 p.muted { "Subscribers get these files. A setting they changed themselves is kept unless the pack changes it too. " (human_size(total_size)) " in all." }
                 ul.files {
                     @for f in &latest.config {
-                        li { code { (f.path.strip_prefix(crate::modpacks::CONFIG_DIR).unwrap_or(&f.path)) } " " span.muted { (human_size(f.size)) } }
+                        li { code { (community.modpacks.relative(&f.path)) } " " span.muted { (human_size(f.size)) } }
                     }
                 }
             }
@@ -374,10 +435,10 @@ async fn delete(
 #[cfg(test)]
 mod tests {
     use axum::http::StatusCode;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use crate::auth::hash_secret;
-    use crate::config::Publisher;
+    use crate::config::{CommunityConfig, Publisher};
     use crate::db::{TokenScope, UserState};
     use crate::index::sha256_hex;
     use crate::modpacks::tests::{TOKEN, definition, file, listed_mod, push, push_as, put_blob, server};
@@ -426,16 +487,145 @@ mod tests {
         assert_eq!(s.get("/c/valheim/modpacks/Team/Nope/").await.status, StatusCode::NOT_FOUND);
     }
 
-    #[tokio::test]
-    async fn only_strata_communities_get_the_subscribe_button() {
-        let s = server().await;
-        s.write("lethal-company/Team-Thing-1.0.0.zip", &package_zip("Thing", "1.0.0", &[]));
-        s.rescan().await;
-        let d = json!({"base_revision": null, "definition": {"format": 1, "community": "lethal-company", "mods": []}});
-        let res = push_as(&s, "/api/v2/communities/lethal-company/modpacks/Team/Pack", TOKEN, d).await;
+    /// A server where Team publishes, with the given communities configured beside the packages in `files`.
+    async fn server_with(communities: Vec<CommunityConfig>, files: &[(&str, Vec<u8>)]) -> TestServer {
+        TestServer::new(
+            |c| {
+                c.publishers =
+                    vec![Publisher { name: "team".into(), token: TOKEN.into(), owners: vec!["Team".into()] }];
+                c.communities = communities;
+            },
+            files,
+        )
+        .await
+    }
+
+    fn configured(id: &str) -> CommunityConfig {
+        CommunityConfig { identifier: id.into(), ..Default::default() }
+    }
+
+    async fn push_to(s: &TestServer, c: &str, base: Option<i64>, definition: Value) {
+        let uri = format!("/api/v2/communities/{c}/modpacks/Team/Pack");
+        let res = push_as(s, &uri, TOKEN, json!({"base_revision": base, "definition": definition})).await;
         assert_eq!(res.status, StatusCode::CREATED, "{}", res.text());
-        let page = s.get("/c/lethal-company/modpacks/Team/Pack/").await.text();
-        assert!(page.contains("<h1>Pack") && !page.contains("Subscribe in Strata"));
+    }
+
+    #[tokio::test]
+    async fn the_subscribe_button_follows_strata_modpacks() {
+        let quiet = CommunityConfig { strata_modpacks: Some(false), ..configured("valheim") };
+        let s = server_with(
+            vec![quiet, configured("minecraft")],
+            &[
+                ("valheim/Team-Thing-1.0.0.zip", package_zip("Thing", "1.0.0", &[])),
+                ("lethal-company/Team-Thing-1.0.0.zip", package_zip("Thing", "1.0.0", &[])),
+            ],
+        )
+        .await;
+        for c in ["lethal-company", "valheim"] {
+            push_to(&s, c, None, json!({"format": 1, "community": c, "mods": []})).await;
+            let page = s.get(&format!("/c/{c}/modpacks/Team/Pack/")).await.text();
+            assert!(page.contains("<h1>Pack") && !page.contains("Subscribe in Strata"), "{c}");
+        }
+        push_to(&s, "minecraft", None, json!({"format": 2, "community": "minecraft", "mods": []})).await;
+        let page = s.get("/c/minecraft/modpacks/Team/Pack/").await.text();
+        assert!(page.contains("strata://modpack?server=http%3A%2F%2Fmodhost.test&amp;community=minecraft"), "{page}");
+    }
+
+    #[tokio::test]
+    async fn format_2_pages_show_links_environment_and_order() {
+        let s = server_with(vec![configured("minecraft"), configured("conan-exiles")], &[]).await;
+        let cfg = b"x = 1\n".to_vec();
+        put_blob(&s, TOKEN, &sha256_hex(&cfg), cfg.clone()).await;
+        let sodium = json!({"source": "modrinth", "id": "AANobbMI", "file": "tFw0iWAk", "version": "0.6.0", "name": "Sodium", "enabled": true});
+        let jei = json!({"source": "curseforge", "id": "238222", "file": "5846880", "version": "19.21", "name": "JEI", "enabled": true,
+            "url": "https://www.curseforge.com/minecraft/mc-mods/jei"});
+        let pack = |mods: Value| {
+            json!({"format": 2, "community": "minecraft", "ordered": true, "mods": mods,
+                "environment": {"minecraft": "1.21.1", "loader": "neoforge", "loader_version": "21.1.268"},
+                "config": [file("config/jei/jei-client.ini", &cfg)]})
+        };
+        push_to(&s, "minecraft", None, pack(json!([sodium, jei]))).await;
+        push_to(&s, "minecraft", Some(1), pack(json!([jei, sodium]))).await;
+        let page = s.get("/c/minecraft/modpacks/Team/Pack/").await.text();
+        assert!(page.contains("For Minecraft 1.21.1 · NeoForge 21.1.268"), "{page}");
+        assert!(page.contains("href=\"https://modrinth.com/project/AANobbMI\""));
+        assert!(page.contains("href=\"https://www.curseforge.com/minecraft/mc-mods/jei\""));
+        assert!(page.contains("Mods load in this order.") && page.contains("Changed the load order"));
+        assert!(page.find(">JEI<").unwrap() < page.find(">Sodium<").unwrap(), "listed in load order");
+        assert!(page.contains("<code>jei/jei-client.ini</code>"));
+        assert!(page.contains("Subscribe in Strata"));
+
+        let pippi =
+            json!({"source": "workshop", "id": "880454836", "version": "1733400000", "name": "Pippi", "enabled": true});
+        let conan =
+            json!({"format": 2, "community": "conan-exiles", "environment": {"edition": "enhanced"}, "mods": [pippi]});
+        push_to(&s, "conan-exiles", None, conan).await;
+        let page = s.get("/c/conan-exiles/modpacks/Team/Pack/").await.text();
+        assert!(page.contains("For Enhanced edition"), "{page}");
+        assert!(page.contains("href=\"https://steamcommunity.com/sharedfiles/filedetails/?id=880454836\""));
+        assert!(page.contains("Steam Workshop") && !page.contains("Mods load in this order."));
+    }
+
+    #[tokio::test]
+    async fn a_format_1_pack_pushed_again_in_format_2_shows_no_changes() {
+        let s = server().await;
+        let cfg = b"a = 1\n".to_vec();
+        put_blob(&s, TOKEN, &sha256_hex(&cfg), cfg.clone()).await;
+        let ui = json!({"source": "nexus", "name": "Ui", "display_name": "Better UI", "version": "1", "mod_id": 189, "file_id": 4, "enabled": true});
+        assert_eq!(
+            push(
+                &s,
+                None,
+                definition(json!([listed_mod("A-B", "1"), ui]), json!([file("BepInEx/config/a.cfg", &cfg)]))
+            )
+            .await
+            .status,
+            StatusCode::CREATED
+        );
+        let v2 = json!({"format": 2, "community": "valheim", "mods": [
+            {"source": "thunderstore", "id": "A-B", "version": "1", "enabled": true},
+            {"source": "nexus", "id": "189", "file": "4", "name": "Better UI", "version": "1", "enabled": true}
+        ], "config": [file("BepInEx/config/a.cfg", &cfg)]});
+        assert_eq!(push(&s, Some(1), v2).await.status, StatusCode::CREATED);
+        let page = s.get("/c/valheim/modpacks/Team/Pack/").await.text();
+        assert!(page.contains("Revision 2") && page.contains("No changes to mods or settings."), "{page}");
+        assert!(page.contains("href=\"https://www.nexusmods.com/valheim/mods/189\""), "{page}");
+    }
+
+    #[tokio::test]
+    async fn modpacks_only_communities_have_no_packages() {
+        let s = TestServer::new(
+            |c| {
+                accounts_on(c);
+                c.publishers =
+                    vec![Publisher { name: "team".into(), token: TOKEN.into(), owners: vec!["Team".into()] }];
+                c.communities = vec![
+                    configured("minecraft"),
+                    CommunityConfig { packages: Some(true), ..configured("conan-exiles") },
+                ];
+            },
+            &[],
+        )
+        .await;
+        let to_modpacks = s.get("/c/minecraft/").await;
+        assert_eq!(to_modpacks.status, StatusCode::SEE_OTHER);
+        assert_eq!(to_modpacks.location(), "http://modhost.test/c/minecraft/modpacks/");
+        let list = s.get("/c/minecraft/modpacks/").await.text();
+        assert!(list.contains("<h1>Minecraft</h1>") && !list.contains("Packages ("), "{list}");
+        for v1 in ["/c/minecraft/api/v1/package-listing-index/", "/c/minecraft/api/v1/package/"] {
+            assert_eq!(s.get(v1).await.status, StatusCode::NOT_FOUND, "{v1}");
+        }
+        let refused = s.publish_with_token("minecraft", TOKEN, package_zip("Mod", "1.0.0", &[])).await;
+        assert_eq!(refused.status, StatusCode::NOT_FOUND, "{}", refused.text());
+        assert!(!s.packages().join("minecraft").exists(), "publishing makes no folder");
+        let me = s.account("me", UserState::Active);
+        assert_eq!(s.get_as("/c/minecraft/upload/", &me).await.status, StatusCode::NOT_FOUND);
+        let choose = s.get_as("/upload/", &me).await.text();
+        assert!(choose.contains("Conan Exiles") && !choose.contains("Minecraft"), "{choose}");
+
+        let taken = s.publish_with_token("conan-exiles", TOKEN, package_zip("Mod", "1.0.0", &[])).await;
+        assert_eq!(taken.status, StatusCode::CREATED, "packages: true takes packages before the folder exists");
+        assert!(s.get("/c/conan-exiles/").await.text().contains("Packages (1)"));
     }
 
     #[tokio::test]

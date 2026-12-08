@@ -15,6 +15,7 @@ use tower_http::services::ServeFile;
 
 use crate::index::{Community, Index, Package, PackageVersion, Search, Sort, api_date, slugify};
 use crate::manifest::PackageRef;
+use crate::modpacks::PackRules;
 use crate::publish;
 use crate::server::AppState;
 use crate::urls::Urls;
@@ -112,6 +113,11 @@ struct CommunityOut<'a> {
     categories: Vec<CommunityCategory<'a>>,
     listing_url: String,
     packages_url: String,
+    packages: bool,
+    modpacks: &'a PackRules,
+    strata_modpacks: bool,
+    nexus_domain: Option<&'a str>,
+    steam_app_id: Option<u32>,
 }
 
 #[derive(Serialize)]
@@ -181,6 +187,11 @@ fn community_out<'a>(urls: &Urls, c: &'a Community) -> CommunityOut<'a> {
             .collect(),
         listing_url: urls.listing_index(&c.id),
         packages_url: urls.packages_api(&c.id),
+        packages: c.serves_packages,
+        modpacks: &c.modpacks,
+        strata_modpacks: c.strata_modpacks,
+        nexus_domain: c.nexus_domain.as_deref(),
+        steam_app_id: c.steam_app_id,
     }
 }
 
@@ -511,6 +522,75 @@ mod tests {
         assert_eq!(missing.status, StatusCode::NOT_FOUND);
         assert!(missing.json()["error"].as_str().unwrap().contains("no community"));
         assert_eq!(s.get("/api/v2/nothing").await.status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn communities_describe_their_modpacks() {
+        use crate::config::CommunityConfig;
+        use crate::modpacks::Kind;
+        let configured = |id: &str| CommunityConfig { identifier: id.into(), ..Default::default() };
+        let s = TestServer::new(
+            |c| {
+                c.communities = vec![
+                    configured("conan-exiles"),
+                    configured("rimworld"),
+                    configured("minecraft"),
+                    CommunityConfig {
+                        mod_kinds: Some(vec![Kind::Workshop]),
+                        config_dirs: Some(vec!["Saved/Config/".into()]),
+                        strata_modpacks: Some(true),
+                        nexus_domain: Some("mygame".into()),
+                        ..configured("my-game")
+                    },
+                ]
+            },
+            &[
+                ("valheim/Team-Mod-1.0.0.zip", package_zip("Mod", "1.0.0", &[])),
+                ("lethal-company/Team-Mod-1.0.0.zip", package_zip("Mod", "1.0.0", &[])),
+            ],
+        )
+        .await;
+        let shared: Value = serde_json::from_str(include_str!("../tests/fixtures/modpack-definitions.json")).unwrap();
+        for (id, rules) in shared["communities"].as_object().unwrap() {
+            let c = s.get(&format!("/api/v2/communities/{id}")).await.json();
+            assert_eq!(&c["modpacks"], rules, "{id} matches the shared case file");
+        }
+        let server = &s;
+        let c = |id: &str| {
+            let uri = format!("/api/v2/communities/{id}");
+            async move { server.get(&uri).await }
+        };
+        let fields = |v: Value| {
+            (
+                v["name"].clone(),
+                v["packages"].clone(),
+                v["strata_modpacks"].clone(),
+                v["nexus_domain"].clone(),
+                v["steam_app_id"].clone(),
+            )
+        };
+        assert_eq!(
+            fields(c("valheim").await.json()),
+            (json!("Valheim"), json!(true), json!(true), json!("valheim"), json!(892970))
+        );
+        assert_eq!(
+            fields(c("conan-exiles").await.json()),
+            (json!("Conan Exiles"), json!(false), json!(true), json!("conanexiles"), json!(440900))
+        );
+        assert_eq!(
+            fields(c("minecraft").await.json()),
+            (json!("Minecraft"), json!(false), json!(true), Value::Null, Value::Null)
+        );
+        assert_eq!(
+            fields(c("lethal-company").await.json()),
+            (json!("Lethal Company"), json!(true), json!(false), Value::Null, json!(1966720))
+        );
+        let mine = c("my-game").await.json();
+        assert_eq!(
+            mine["modpacks"],
+            json!({"formats": [2], "mod_kinds": ["workshop"], "config_dirs": ["Saved/Config/"]})
+        );
+        assert_eq!(mine["nexus_domain"], "mygame");
     }
 
     #[tokio::test]

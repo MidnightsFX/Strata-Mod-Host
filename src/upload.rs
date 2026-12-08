@@ -38,7 +38,7 @@ async fn choose_community(State(state): State<Arc<AppState>>, MaybeViewer(viewer
     let body = html! {
         h1 { "Upload" }
         p { "Choose the community to upload to." }
-        (pages::game_cards(&state, &index.communities, |c| state.urls.path(&format!("/c/{}/upload/", c.id))))
+        (pages::game_cards(&state, index.communities.iter().filter(|c| c.serves_packages), |c| state.urls.path(&format!("/c/{}/upload/", c.id))))
     };
     pages::private_page(&state, Some(&viewer), "Upload", body)
 }
@@ -101,8 +101,8 @@ async fn upload_form(
         return waiting(&state, &viewer);
     }
     let index = state.index();
-    let Some(community) = index.community(&c) else {
-        return pages::not_found(&state, Some(&viewer), &format!("There is no community {c}."));
+    let Some(community) = index.community(&c).filter(|c| c.serves_packages) else {
+        return pages::not_found(&state, Some(&viewer), &format!("There is no community {c} to upload to."));
     };
     form_page(&state, &viewer, &c, &community.name, None)
 }
@@ -122,8 +122,8 @@ async fn upload(
         return waiting(&state, &viewer);
     }
     let index = state.index();
-    let Some(community) = index.community(&c) else {
-        return pages::not_found(&state, Some(&viewer), &format!("There is no community {c}."));
+    let Some(community) = index.community(&c).filter(|c| c.serves_packages) else {
+        return pages::not_found(&state, Some(&viewer), &format!("There is no community {c} to upload to."));
     };
     let again = |e: ApiError| form_page(&state, &viewer, &c, &community.name, Some(&e));
 

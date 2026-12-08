@@ -30,6 +30,9 @@ site_name: Strata Mod Host
 # Communities do not need an entry: every folder in packages_dir is one. An entry adds a display
 # name, links, a category list, an owner for zips not named Owner-Name-Version.zip, and the Steam
 # app id whose art the pages show (known games, Valheim among them, need none).
+# An entry with no folder makes a community that holds only modpacks. The modpack settings below
+# default to what Strata uses for Valheim, Conan Exiles, RimWorld and Minecraft, and for any other
+# game to Thunderstore-style and Nexus mods with settings under BepInEx/config/.
 communities:
   - identifier: valheim
     name: Valheim
@@ -38,6 +41,15 @@ communities:
     categories: [Mods, Libraries, Tools, Server-side, Client-side]
     # default_owner: MyTeam
     # steam_app_id: 892970
+    # packages: true            # serve packages; defaults to whether packages/valheim exists
+    # strata_modpacks: true     # Strata follows these modpacks: the subscribe button and format 2
+    # mod_kinds: [thunderstore, hexium, nexus, custom]   # also workshop, curseforge, modrinth, official
+    # config_dirs: [BepInEx/config/]                      # settings folders modpacks may share
+    # nexus_domain: valheim     # nexusmods.com/<domain>/mods/<id>
+
+  # Modpacks only, for games whose mods come from the Steam Workshop, Modrinth or CurseForge:
+  # - identifier: conan-exiles
+  # - identifier: minecraft
 
 # Tokens for the publish API. A token may publish packages and metadata for the listed owners
 # (teams); "*" means any owner. Signed-in users can also create tokens for their own teams.

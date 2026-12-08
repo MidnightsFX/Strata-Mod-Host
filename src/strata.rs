@@ -1,6 +1,6 @@
-//! The Strata mod manager buttons: a strata:// link that has Strata add a community of this server
-//! as a mod source, and a download of Strata's latest GitHub release, which the server looks up now
-//! and then.
+//! The Strata mod manager buttons: strata:// links that have Strata add a community of this server
+//! as a mod source or follow a modpack, and a download of Strata's latest GitHub release, which the
+//! server looks up now and then.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -16,13 +16,11 @@ use tokio::time::MissedTickBehavior;
 use tracing::{info, warn};
 
 use crate::auth::MaybeViewer;
-use crate::config::{Config, STRATA_REPO};
+use crate::config::{Config, STRATA_REPO, strata_game};
+use crate::index::Community;
 use crate::pages::{self, human_size};
 use crate::server::{AppState, lock, write_atomic};
 
-/// The communities Strata installs from mod servers. Strata names them by community id
-/// (`valheim`), so a link for any other community would only get an error from it.
-const COMMUNITIES: &[&str] = &["valheim"];
 /// Unauthenticated GitHub API calls are limited to 60 an hour, and answers to a matching ETag do
 /// not count, so hourly checks leave room for other software on the same address.
 const CHECK_EVERY: Duration = Duration::from_secs(3600);
@@ -179,8 +177,10 @@ pub async fn run_release_checks(state: Arc<AppState>) {
     }
 }
 
-pub fn supports(community: &str) -> bool {
-    COMMUNITIES.contains(&community)
+/// Whether Strata installs this community's packages from mod servers. Strata names games by community id, so an
+/// add-source link for any other community would only get an error from it.
+pub fn adds_source(c: &Community) -> bool {
+    c.serves_packages && strata_game(&c.id).is_some_and(|g| g.installs_packages)
 }
 
 /// Opens Strata, which offers to add `community` of this server to its mod sources.
@@ -207,13 +207,13 @@ fn releases_url(state: &AppState) -> String {
 
 /// The buttons at the top of the home and community pages. Without a release to offer, the download
 /// button leads to the Strata page, which links to Strata's releases on GitHub.
-pub fn buttons(state: &AppState, community: Option<&str>) -> Markup {
+pub fn buttons(state: &AppState, community: Option<&Community>) -> Markup {
     let help = state.urls.path("/strata/");
     let installer = release(state).and_then(|r| r.windows.map(|a| (r.version, a)));
     html! {
         div.strata {
-            @if let Some(c) = community.filter(|c| supports(c)) {
-                a.button href=(add_source_link(state, c)) title="Opens Strata and adds this server to its mod sources" {
+            @if let Some(c) = community.filter(|c| adds_source(c)) {
+                a.button href=(add_source_link(state, &c.id)) title="Opens Strata and adds this server to its mod sources" {
                     "Add to Strata Modmanager"
                 }
             }
@@ -233,7 +233,7 @@ pub fn routes() -> Router<Arc<AppState>> {
 
 async fn strata_page(State(state): State<Arc<AppState>>, MaybeViewer(viewer): MaybeViewer) -> Response {
     let index = state.index();
-    let communities: Vec<&str> = index.communities.iter().map(|c| c.id.as_str()).filter(|c| supports(c)).collect();
+    let communities: Vec<&str> = index.communities.iter().filter(|c| adds_source(c)).map(|c| c.id.as_str()).collect();
     let file = |label: &str, a: &Asset| {
         html! { li { a href=(a.url) { (label) } " " span.muted { (a.name) ", " (human_size(a.size)) } } }
     };
@@ -401,20 +401,38 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn add_button_only_for_communities_strata_manages() {
+    async fn add_button_only_for_communities_strata_installs_from() {
         let s = TestServer::new(
             |_| {},
             &[
                 ("valheim/Team-Mod-1.0.0.zip", package_zip("Mod", "1.0.0", &[])),
                 ("lethal-company/Team-Other-1.0.0.zip", package_zip("Other", "1.0.0", &[])),
+                ("conan-exiles/Team-Other-1.0.0.zip", package_zip("Other", "1.0.0", &[])),
             ],
         )
         .await;
-        let other = s.get("/c/lethal-company/").await.text();
-        assert!(!other.contains("strata://") && other.contains("Download Strata Modmanager"), "{other}");
+        for c in ["lethal-company", "conan-exiles"] {
+            let other = s.get(&format!("/c/{c}/")).await.text();
+            assert!(!other.contains("strata://") && other.contains("Download Strata Modmanager"), "{other}");
+        }
         assert!(s.get("/c/valheim/").await.text().contains("strata://add-source?"));
         let help = s.get("/strata/").await.text();
-        assert!(help.contains("<code>valheim</code>") && !help.contains("<code>lethal-company</code>"), "{help}");
+        assert!(help.contains("<code>valheim</code>") && !help.contains("<code>conan-exiles</code>"), "{help}");
         assert!(help.contains("href=\"https://github.com/MidnightsFX/Strata-ModManager/releases/latest\""), "{help}");
+
+        let modpacks_only = TestServer::new(
+            |c| {
+                c.communities.push(crate::config::CommunityConfig {
+                    identifier: "valheim".into(),
+                    packages: Some(false),
+                    ..Default::default()
+                })
+            },
+            &[("valheim/Team-Mod-1.0.0.zip", package_zip("Mod", "1.0.0", &[]))],
+        )
+        .await;
+        let home = modpacks_only.get("/").await.text();
+        assert!(!home.contains("strata://add-source"), "no packages, so nothing to add: {home}");
+        assert!(!modpacks_only.get("/c/valheim/modpacks/").await.text().contains("strata://add-source"));
     }
 }

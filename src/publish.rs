@@ -197,10 +197,12 @@ fn refuse_modpack_tokens(state: &AppState, headers: &HeaderMap) -> Result<(), Ap
     }
 }
 
-/// The community's folder, created when the community is configured but has no folder yet.
+/// The community's folder, created when the community is configured to serve packages but has no folder yet.
 pub async fn community_dir(state: &AppState, c: &str) -> Result<PathBuf, ApiError> {
-    if state.index().community(c).is_none() {
-        return Err(ApiError::not_found(format!("there is no community {c:?}")));
+    match state.index().community(c).map(|c| c.serves_packages) {
+        None => return Err(ApiError::not_found(format!("there is no community {c:?}"))),
+        Some(false) => return Err(ApiError::not_found(format!("the community {c:?} holds only modpacks"))),
+        Some(true) => {}
     }
     let dir = state.config.packages_dir.join(c);
     tokio::fs::create_dir_all(&dir).await.map_err(ApiError::internal)?;
