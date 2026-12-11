@@ -37,7 +37,7 @@ communities:
   - identifier: valheim
     name: Valheim
     # discord_url: https://discord.gg/...
-    # wiki_url: https://valheim.fandom.com
+    # wiki_url: https://valheim.weirdgloop.org
     categories: [Mods, Libraries, Tools, Server-side, Client-side]
     # default_owner: MyTeam
     # steam_app_id: 892970

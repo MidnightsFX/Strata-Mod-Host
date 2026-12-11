@@ -13,7 +13,9 @@
       "formats": [
         1,
         2
-      ]
+      ],
+      "max_readme": 100000,
+      "max_icon": 524288
     },
     "conan-exiles": {
       "mod_kinds": [
@@ -24,7 +26,9 @@
       ],
       "formats": [
         2
-      ]
+      ],
+      "max_readme": 100000,
+      "max_icon": 524288
     },
     "rimworld": {
       "mod_kinds": [
@@ -36,7 +40,9 @@
       ],
       "formats": [
         2
-      ]
+      ],
+      "max_readme": 100000,
+      "max_icon": 524288
     },
     "minecraft": {
       "mod_kinds": [
@@ -48,7 +54,9 @@
       ],
       "formats": [
         2
-      ]
+      ],
+      "max_readme": 100000,
+      "max_icon": 524288
     },
     "lethal-company": {
       "mod_kinds": [
@@ -62,7 +70,9 @@
       ],
       "formats": [
         1
-      ]
+      ],
+      "max_readme": 100000,
+      "max_icon": 524288
     }
   },
   "cases": [

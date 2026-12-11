@@ -16,7 +16,7 @@ use crate::db::Db;
 use crate::email::Mailer;
 use crate::index::{Index, Scanner, download_key};
 use crate::urls::Urls;
-use crate::{account, admin, app_auth, art, auth, modpack_pages, modpacks, pages, strata, upload, v1, v2};
+use crate::{account, admin, app_auth, art, auth, likes, modpack_pages, modpacks, pages, strata, upload, v1, v2};
 
 pub struct AppState {
     pub config: Arc<Config>,
@@ -98,7 +98,11 @@ impl AppState {
             let d = lock(&self.downloads);
             (d.counts.clone(), d.generation)
         };
-        match tokio::task::spawn_blocking(move || lock(&scanner).scan(&counts, generation)).await {
+        let likes = self.db.all_like_counts().unwrap_or_else(|e| {
+            error!("reading like counts failed: {e}");
+            HashMap::new()
+        });
+        match tokio::task::spawn_blocking(move || lock(&scanner).scan(&counts, generation, likes)).await {
             Ok(Some(index)) => *self.index.write().unwrap_or_else(|e| e.into_inner()) = index,
             Ok(None) => {}
             Err(e) => error!("rebuilding the index failed: {e}"),
@@ -159,6 +163,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(pages::routes())
         .merge(v1::routes())
         .merge(v2::routes())
+        .merge(likes::routes())
         .merge(modpacks::routes())
         .merge(modpack_pages::routes())
         .merge(app_auth::routes())

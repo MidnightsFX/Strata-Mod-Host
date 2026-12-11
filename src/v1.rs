@@ -28,7 +28,7 @@ struct V1Package<'a> {
     date_created: String,
     date_updated: String,
     uuid4: String,
-    rating_score: u32,
+    rating_score: u64,
     is_pinned: bool,
     is_deprecated: bool,
     has_nsfw_content: bool,
@@ -53,7 +53,7 @@ struct V1Version<'a> {
     file_size: u64,
 }
 
-pub fn package_json(community: &str, p: &Package, urls: &Urls) -> Vec<u8> {
+pub fn package_json(community: &str, p: &Package, likes: u64, urls: &Urls) -> Vec<u8> {
     let versions = p
         .versions
         .iter()
@@ -85,7 +85,7 @@ pub fn package_json(community: &str, p: &Package, urls: &Urls) -> Vec<u8> {
         date_created: v1_date(p.date_created),
         date_updated: v1_date(p.date_updated),
         uuid4: p.uuid.to_string(),
-        rating_score: 0,
+        rating_score: likes,
         is_pinned: p.pinned,
         is_deprecated: p.deprecated,
         has_nsfw_content: p.nsfw,

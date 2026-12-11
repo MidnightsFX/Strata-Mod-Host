@@ -18,6 +18,7 @@ server's configured `public_url`.
   - [Packages](#packages)
   - [Lookup](#lookup)
   - [Versions, files and downloads](#versions-files-and-downloads)
+  - [Likes](#likes)
 - [Publishing](#publishing)
   - [Tokens](#tokens)
   - [Checking a token](#checking-a-token)
@@ -50,7 +51,8 @@ A publish error can also list problems per file (see [Responses](#responses)). A
 `404` with `{"error": "no such endpoint"}`. The v1 listing answers an unknown community with
 `404 {"detail": "Not found."}`, the form mod managers expect.
 
-**Authentication.** Only publishing and [checking a token](#checking-a-token) need a token. Everything else is public.
+**Authentication.** Only publishing, [checking a token](#checking-a-token) and [likes](#likes) need a token. Everything
+else is public.
 
 **Browsers.** The server sends no CORS headers, so a script on another website cannot read the API from a browser.
 
@@ -119,7 +121,7 @@ A package in the listing has the standard v1 shape, with its keys in the standar
 Specific to this server:
 
 - `uuid4` is derived from the community and the package or version name, so it stays the same across restarts.
-- `rating_score` is always `0` and `is_active` is always `true`.
+- `rating_score` is the package's [likes](#likes) as of the last rescan, and `is_active` is always `true`.
 - `categories` holds category names. Their slugs are in v2.
 - Incompatibilities and load priority are only in v2, so the v1 shape stays standard.
 - There are no `/api/experimental` endpoints.
@@ -142,7 +144,7 @@ All paths start with `/api/v2`. Responses are JSON unless noted.
 | `listing_url` | string | the v1 listing index, for mod managers |
 | `packages_url` | string | this community's package list in v2 |
 | `packages` | boolean | whether the community serves packages; when `false` it holds only modpacks, and its v1 listing answers `404` |
-| `modpacks` | object | what its modpacks may hold: `formats` (the [definition formats](#definitions) a push may use), `mod_kinds` and `config_dirs` |
+| `modpacks` | object | what its modpacks may hold: `formats` (the [definition formats](#definitions) a push may use), `mod_kinds`, `config_dirs`, `max_readme` (the longest README a push may carry, in characters) and `max_icon` (the largest [icon](#icons), in bytes); an older server without one of these takes no README or icon |
 | `strata_modpacks` | boolean | whether Strata follows this community's modpacks |
 | `nexus_domain` | string or null | the game's name in Nexus Mods addresses |
 | `steam_app_id` | number or null | the game's Steam app id |
@@ -161,6 +163,7 @@ All paths start with `/api/v2`. Responses are JSON unless noted.
 | `date_created` | string | release date of the oldest version |
 | `date_updated` | string | release date of the newest version |
 | `total_downloads` | number | downloads of every version |
+| `likes` | number | accounts that [like](#likes) the package |
 | `package_url` | string | the package's page on the site |
 | `latest` | Version | the newest version |
 | `versions` | array of Version | every version, newest first; only with `history=true` |
@@ -190,7 +193,7 @@ A package with `history=true`, shortened:
   "community": "valheim", "categories": [{"name": "Libraries", "slug": "libraries"}],
   "is_pinned": false, "is_deprecated": false, "has_nsfw_content": false, "donation_link": null,
   "date_created": "2026-11-28T09:12:40.000000Z", "date_updated": "2026-12-01T21:21:54.000000Z",
-  "total_downloads": 12,
+  "total_downloads": 12, "likes": 3,
   "package_url": "https://mods.example.com/c/valheim/p/ValheimModding/Jotunn/",
   "latest": {
     "namespace": "ValheimModding", "name": "Jotunn", "version_number": "2.30.3",
@@ -287,6 +290,37 @@ Under `/api/v2/communities/{community}/packages/{owner}/{name}/{version}`:
 Downloads support `HEAD` and `Range` requests, so they can be resumed. A `GET` counts as a download unless it resumes
 part way through the file, and counts show in the API within the server's rescan interval (30 seconds by default).
 
+### Likes
+
+People with an account like packages, on a package's page or through the API. A like is for the package, whatever its
+version. Every token of an account works: an `mh_` token from the account page, or the one Strata gets by
+[signing in](#signing-strata-in).
+
+| Request | Answer |
+| --- | --- |
+| `GET /api/v2/communities/{community}/packages/{owner}/{name}/like` | whether the token's account likes the package, and how many accounts do |
+| `PUT …/like` | likes the package; liking it again changes nothing |
+| `DELETE …/like` | unlikes the package; unliking it again changes nothing |
+
+```sh
+curl -X PUT https://mods.example.com/api/v2/communities/valheim/packages/ValheimModding/Jotunn/like \
+  -H "Authorization: Bearer $STRATA_MOD_HOST_TOKEN"
+```
+
+```json
+{"liked": true, "likes": 3}
+```
+
+| Status | When |
+| --- | --- |
+| `200` | `liked` and `likes` as above, after the change |
+| `401` | no token, or one the server does not know |
+| `403` | the token's account is waiting for an admin's approval or disabled, or it is a `publishers` token from the config, which belongs to no account; `error` says which |
+| `404` | the community or the package does not exist |
+
+The count is the Package's `likes`, which shows a change at once, and the v1 listing's `rating_score`, which shows it
+within the rescan interval.
+
 ## Publishing
 
 `POST /api/v2/communities/{community}/packages` publishes one package zip, or a bundle of several with optional
@@ -318,8 +352,8 @@ Send `Authorization: Bearer <token>`. A token comes from one of two places:
   It starts with `mh_`, is shown once, and publishes for the teams you belong to until you revoke it. Your account must
   be approved by an admin first.
 
-A token Strata gets by [signing in](#signing-strata-in) may only push modpacks; publishing packages with it answers
-`403` with `this token may only publish modpacks`.
+A token Strata gets by [signing in](#signing-strata-in) cannot publish packages; publishing with it answers `403` with
+`this token may only publish modpacks`.
 
 ### Checking a token
 
@@ -455,8 +489,8 @@ adds are installed, mods it drops are removed, and settings the subscriber chang
 author changed the same setting.
 
 Modpacks belong to an owner (a team), like packages, and live in a community. The site lists them at
-`/c/{community}/modpacks/`, with a page per modpack showing its mods, the game it is made for, its settings files and
-the changes of each revision.
+`/c/{community}/modpacks/` with their icons, with a page per modpack showing its icon, its README, its mods, the game
+it is made for, its settings files and the changes of each revision.
 
 ### Definitions
 
@@ -607,12 +641,13 @@ A Modpack is:
   "community": "valheim", "owner": "MyTeam", "name": "CozyBuilds", "description": "Building, without the grind",
   "date_created": "2026-12-01T21:21:54.000000Z", "date_updated": "2026-12-02T08:10:00.000000Z",
   "latest_revision": 7,
+  "icon_url": "https://mods.example.com/api/v2/blobs/5d41402abc4b2a76b9719d911017c592ae9d8f3b52f8fb2ec9c2f2c4c3e2c8b1",
   "page_url": "https://mods.example.com/c/valheim/modpacks/MyTeam/CozyBuilds/",
   "revisions_url": "https://mods.example.com/api/v2/communities/valheim/modpacks/MyTeam/CozyBuilds/revisions"
 }
 ```
 
-Owner and name match without regard to case.
+Owner and name match without regard to case. `icon_url` is `null` for a modpack without an [icon](#icons).
 
 ### Pushing a revision
 
@@ -628,20 +663,41 @@ curl -X POST https://mods.example.com/api/v2/communities/valheim/modpacks/MyTeam
 | `definition` | the new [definition](#definitions) |
 | `changelog` | optional markdown, at most 10,000 characters |
 | `description` | optional, one line of at most 250 characters; replaces the modpack's description |
+| `readme` | optional markdown, at most the community's `modpacks.max_readme` characters (100,000); replaces the modpack's README, shown on its page. An empty one removes it. To change only the README, see [Replacing the README](#replacing-the-readme) |
+| `icon` | optional SHA-256 of an [icon](#icons) uploaded like a config file; replaces the modpack's icon. An empty one removes it |
 
 The token must be allowed to publish for the owner, as for packages; owner and name use letters, digits and `_`.
 
 | Status | When |
 | --- | --- |
 | `201` | stored: `{"revision": 7, "page_url": "…"}` |
-| `400` | the definition, changelog or description is invalid, or the community does not take the definition's format; `error` says what |
+| `400` | the definition, changelog, description, README or icon is invalid, or the community does not take the definition's format; `error` says what |
 | `401`, `403` | as for [publishing](#responses) |
 | `404` | the community does not exist, or `base_revision` names a modpack that does not |
 | `409` | someone pushed since `base_revision`, or the modpack exists and `base_revision` was `null`: `{"error": "…", "latest": 7}` |
-| `422` | the server lacks some settings files: `{"error": "upload these config files first", "missing": ["9f2c…"]}` |
+| `422` | the server lacks some settings files or the icon: `{"error": "upload these files first", "missing": ["9f2c…"]}` |
 
 After a `409`, read the latest revision and push again on top of it (or push the same definition with `latest` as the
 base to replace what is there).
+
+### Replacing the README
+
+`PUT …/modpacks/{owner}/{name}/readme` with `{"readme": "…"}` replaces the README without a new revision, so
+subscribers have nothing to update. The token must be allowed to publish for the owner, as for a push. It answers
+`204`, `400` for a README over `modpacks.max_readme` characters, `401` or `403` as for a push, and `404` when the
+modpack does not exist. An empty README removes it.
+
+### Icons
+
+A modpack's icon is a PNG, JPEG or WebP image of at most the community's `modpacks.max_icon` bytes (512 KiB) and 1024
+pixels a side. It is uploaded to `PUT /api/v2/blobs/{sha256}` like a [config file](#config-files), then named by its
+SHA-256 in a push's `icon`, or alone:
+
+`PUT …/modpacks/{owner}/{name}/icon` with `{"icon": "<sha256>"}` replaces the icon without a new revision. It answers
+`204`, `400` for an image of another kind, size or shape, `401` or `403` as for a push, `404` when the modpack does not
+exist, and `422` with `missing` when the server lacks the image. An empty `icon` removes it.
+
+The site and the API show the icon at its `icon_url`, under `/api/v2/blobs/`, served with its image type.
 
 ### Config files
 
@@ -650,10 +706,10 @@ Settings files are stored once by their SHA-256, shared by every revision and mo
 | Request | Answer |
 | --- | --- |
 | `PUT /api/v2/blobs/{sha256}` | stores the body (at most 8 MiB) under its hash: `201`, or `200` when it is there already. `400` when the body's SHA-256 is not the name. Needs a token that publishes for at least one owner |
-| `GET /api/v2/blobs/{sha256}` | the file, cached forever (`immutable`) |
+| `GET /api/v2/blobs/{sha256}` | the file, cached forever (`immutable`); an image as its type, anything else as `application/octet-stream` |
 
-A push answers `422` with the hashes it lacks; upload those and push again. Files no revision names any more are
-removed after a day.
+A push answers `422` with the hashes it lacks; upload those and push again. Files no revision or icon names any more
+are removed after a day.
 
 ### Signing Strata in
 
@@ -668,4 +724,5 @@ Strata gets a token without anyone copying one:
    `{"token": "mh_…", "username": "alice", "teams": [{"name": "Alpha"}]}`; `400` for an unknown, used or expired code
    or a verifier that does not match, `403` for an account waiting for approval or disabled.
 
-The token is listed on the account page as "Strata on {device}", may only push modpacks, and works until it is revoked.
+The token is listed on the account page as "Strata on {device}". It pushes modpacks and [likes](#likes) packages, but
+cannot publish packages, and works until it is revoked.

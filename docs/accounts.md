@@ -43,8 +43,8 @@ Sign-in only works when `public_url` is the address people open in their browser
 
 ## Who can upload
 
-A new account starts out waiting. It can sign in and see its account page, but cannot create teams, tokens or uploads
-until an admin approves it on `/admin/`. An invite link, which an admin creates on `/admin/`, works once for 7 days and
+A new account starts out waiting. It can sign in and see its account page, but cannot create teams, tokens or uploads,
+or like packages, until an admin approves it on `/admin/`. An invite link, which an admin creates on `/admin/`, works once for 7 days and
 creates an approved account in either mode. In `invite` mode, signing up without one is refused.
 
 **Admins** are listed by sign-in identity: `steam:<SteamID64>`, `discord:<user id>`, `github:<user id>` or
@@ -65,6 +65,12 @@ For scripts, create an API token on your account page: it starts with `mh_`, is 
 [publish API](api.md#publishing) for your teams until you revoke it. Versions go live at once. A script can check its
 token first with `GET /api/v2/current-user` ([Checking a token](api.md#checking-a-token)).
 
+## Likes
+
+Approved accounts like packages with the button on a package's page, or with any of their tokens through the
+[API](api.md#likes), which is how Strata likes them. Everyone sees how many likes a package has: on its page, in the
+API, and as the listing's `rating_score`, which r2modman and other mod managers show.
+
 ## Moderation
 
 Team members and admins can deprecate or undeprecate a package on its page, which updates `packages.yaml`. Admins can
@@ -74,7 +80,7 @@ the last 50 uploads.
 
 ## Data
 
-Accounts, sessions, teams, tokens and the upload log are in `<data_dir>/strata-mod-host.db` (SQLite). Back it up with
+Accounts, sessions, teams, tokens, likes and the upload log are in `<data_dir>/strata-mod-host.db` (SQLite). Back it up with
 the server stopped, or with `sqlite3 strata-mod-host.db ".backup backup.db"` while it runs. Sessions, API tokens,
 invites and email links are stored only as SHA-256 hashes, and passwords as Argon2id hashes. Sign-in cookies are
 `HttpOnly` and `SameSite=Lax`, and `Secure` when `public_url` is https. Every form carries a per-session token and must come from

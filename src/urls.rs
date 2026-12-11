@@ -53,6 +53,11 @@ impl Urls {
         format!("{}/modpacks/{owner}/{name}", self.community_api(c))
     }
 
+    /// A stored config file or icon.
+    pub fn blob(&self, sha: &str) -> String {
+        format!("{}/api/v2/blobs/{sha}", self.base)
+    }
+
     pub fn modpack_revisions(&self, c: &str, owner: &str, name: &str) -> String {
         format!("{}/revisions", self.modpack_api(c, owner, name))
     }

@@ -11,6 +11,7 @@ use chrono::{DateTime, Utc};
 use maud::{DOCTYPE, Markup, PreEscaped, html};
 use pulldown_cmark::{Options, Parser};
 use serde::Deserialize;
+use tracing::error;
 
 use crate::auth::{MaybeViewer, Viewer, csrf_field};
 use crate::index::{Community, Package, Search, Sort, sha256_hex};
@@ -114,7 +115,7 @@ pub fn notice(text: Option<(&str, bool)>) -> Markup {
     }
 }
 
-/// README and CHANGELOG markdown comes from uploaded packages, so the HTML is sanitized.
+/// READMEs and changelogs are written by uploaders, so the HTML is sanitized.
 pub fn render_markdown(markdown: &str) -> String {
     let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     let mut html = String::new();
@@ -133,6 +134,7 @@ pub enum Icon {
     Calendar,
     Globe,
     Heart,
+    Like,
 }
 
 pub fn icon(icon: Icon) -> Markup {
@@ -146,6 +148,7 @@ pub fn icon(icon: Icon) -> Markup {
         Icon::Calendar => "M4 6h16v14H4zm0 4h16M8 3v4m8-4v4",
         Icon::Globe => "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18",
         Icon::Heart => "M12 20s-7.5-4.6-7.5-10.2A4.2 4.2 0 0 1 12 7.2a4.2 4.2 0 0 1 7.5 2.6C19.5 15.4 12 20 12 20z",
+        Icon::Like => "M3 11h4v9H3zm4 0 4-7a2 2 0 0 1 2 2.5L12 10h6.5a2 2 0 0 1 2 2.4l-1.4 6a2 2 0 0 1-2 1.6H7",
     };
     PreEscaped(format!(
         r#"<svg class="i" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="{paths}"/></svg>"#
@@ -471,6 +474,7 @@ async fn package_page(
                         @if let Some(link) = &p.donation_link { a href=(link) rel="nofollow noopener" { (icon(Icon::Heart)) "Donate" } }
                     }
                 }
+                (like_row(&state, viewer.as_ref(), community, p))
                 section.side-panel {
                     dl.facts {
                         dt { (icon(Icon::Download)) "Downloads" } dd { (thousands(p.total_downloads)) }
@@ -555,6 +559,36 @@ async fn package_page(
         }
     };
     page(&state, viewer.as_ref(), &p.full_name, body)
+}
+
+/// The package's likes, with a button for an approved viewer or a sign-in link. A server without accounts shows it
+/// only for likes made while it had them.
+fn like_row(state: &AppState, viewer: Option<&Viewer>, c: &Community, p: &Package) -> Markup {
+    let (liked, likes) = state.db.likes(&c.id, &p.full_name, viewer.map(|v| v.user.id)).unwrap_or_else(|e| {
+        error!("reading likes failed: {e}");
+        (false, 0)
+    });
+    if likes == 0 && !state.config.sign_in_enabled() {
+        return html! {};
+    }
+    let page = format!("/c/{}/p/{}/{}/", c.id, p.owner, p.name);
+    let signin = format!("/signin/?{}", serde_urlencoded::to_string([("next", &page)]).unwrap_or_default());
+    html! {
+        div.likes {
+            (stat(Icon::Like, thousands(likes), "Likes"))
+            @match viewer {
+                Some(v) if v.active() => {
+                    form.inline method="post" action=(state.urls.path(&format!("{page}like"))) {
+                        (csrf_field(v))
+                        input type="hidden" name="liked" value=(!liked);
+                        button.secondary.on[liked] type="submit" aria-pressed=(liked) { @if liked { "Liked" } @else { "Like" } }
+                    }
+                }
+                Some(_) => {}
+                None => { @if state.config.sign_in_enabled() { a href=(state.urls.path(&signin)) { "Sign in to like" } } }
+            }
+        }
+    }
 }
 
 /// Dependency or incompatibility strings, with icons and links when this community has the package.

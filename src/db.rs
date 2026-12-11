@@ -1,6 +1,8 @@
 //! The accounts store (`<data_dir>/strata-mod-host.db`): users, their sign-in identities, sessions, API tokens,
-//! teams, invites, email links and the upload log. Secrets handed to people are stored as sha256 hashes.
+//! teams, invites, email links, the upload log, modpacks and package likes. Secrets handed to people are stored as
+//! sha256 hashes.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
@@ -103,8 +105,29 @@ CREATE TABLE modpack_revisions (
 ALTER TABLE api_tokens ADD COLUMN scope TEXT NOT NULL DEFAULT 'all';
 ";
 
+/// Schema 3. Read only for the modpack's own page, so listings do not carry it.
+const MODPACK_README: &str = "
+ALTER TABLE modpacks ADD COLUMN readme TEXT NOT NULL DEFAULT '';
+";
+
+/// Schema 4. A like is for a package (`Owner-Name`, matched exactly like package paths), not a version.
+const PACKAGE_LIKES: &str = "
+CREATE TABLE package_likes (
+    community TEXT NOT NULL,
+    package TEXT NOT NULL,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created INTEGER NOT NULL,
+    PRIMARY KEY (community, package, user_id)
+);
+";
+
+/// Schema 5. The sha256 of the modpack's icon in the blob store, or empty for none.
+const MODPACK_ICON: &str = "
+ALTER TABLE modpacks ADD COLUMN icon TEXT NOT NULL DEFAULT '';
+";
+
 /// Applied in order; `PRAGMA user_version` counts how many a database has had.
-const MIGRATIONS: &[&str] = &[SCHEMA, MODPACKS];
+const MIGRATIONS: &[&str] = &[SCHEMA, MODPACKS, MODPACK_README, PACKAGE_LIKES, MODPACK_ICON];
 
 pub fn now() -> i64 {
     chrono::Utc::now().timestamp()
@@ -222,7 +245,7 @@ pub struct ApiToken {
     pub scope: TokenScope,
 }
 
-/// What a token may do. Tokens handed to Strata only push modpacks, so a leaked one cannot publish mod files.
+/// What a token may publish. Tokens handed to Strata only push modpacks, so a leaked one cannot publish mod files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TokenScope {
     All,
@@ -255,6 +278,8 @@ pub struct Modpack {
     pub created: i64,
     pub updated: i64,
     pub latest: i64,
+    /// The sha256 of its icon in the blob store, or empty.
+    pub icon: String,
 }
 
 #[derive(Debug, Clone)]
@@ -284,6 +309,10 @@ pub struct NewRevision<'a> {
     pub changelog: &'a str,
     /// Replaces the stored description when given.
     pub description: Option<&'a str>,
+    /// Replaces the stored README when given.
+    pub readme: Option<&'a str>,
+    /// Replaces the stored icon's sha256 when given.
+    pub icon: Option<&'a str>,
     pub created_by: &'a str,
 }
 
@@ -379,6 +408,7 @@ fn modpack_row(row: &Row) -> rusqlite::Result<Modpack> {
         created: row.get(5)?,
         updated: row.get(6)?,
         latest: row.get(7)?,
+        icon: row.get(8)?,
     })
 }
 
@@ -392,7 +422,7 @@ fn revision_row(row: &Row) -> rusqlite::Result<Revision> {
     })
 }
 
-const MODPACK_COLUMNS: &str = "id, community, owner, name, description, created, updated, latest";
+const MODPACK_COLUMNS: &str = "id, community, owner, name, description, created, updated, latest, icon";
 const REVISION_COLUMNS: &str = "revision, definition, changelog, created, created_by";
 
 const USER_COLUMNS: &str = "users.id, users.username, users.state, users.created";
@@ -852,9 +882,17 @@ impl Db {
         let (id, revision) = match (found, r.base) {
             (None, None) => {
                 tx.execute(
-                    "INSERT INTO modpacks (community, owner, name, description, created, updated, latest) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?5, 1)",
-                    params![r.community, r.owner, r.name, r.description.unwrap_or(""), now],
+                    "INSERT INTO modpacks (community, owner, name, description, readme, icon, created, updated, latest) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, 1)",
+                    params![
+                        r.community,
+                        r.owner,
+                        r.name,
+                        r.description.unwrap_or(""),
+                        r.readme.unwrap_or(""),
+                        r.icon.unwrap_or(""),
+                        now
+                    ],
                 )?;
                 (tx.last_insert_rowid(), 1)
             }
@@ -863,8 +901,9 @@ impl Db {
             (Some((_, latest)), Some(base)) if base != latest => return Err(PushError::Stale(latest)),
             (Some((id, latest)), Some(_)) => {
                 tx.execute(
-                    "UPDATE modpacks SET latest = ?2, updated = ?3, description = COALESCE(?4, description) WHERE id = ?1",
-                    params![id, latest + 1, now, r.description],
+                    "UPDATE modpacks SET latest = ?2, updated = ?3, description = COALESCE(?4, description), \
+                     readme = COALESCE(?5, readme), icon = COALESCE(?6, icon) WHERE id = ?1",
+                    params![id, latest + 1, now, r.description, r.readme, r.icon],
                 )?;
                 (id, latest + 1)
             }
@@ -886,6 +925,27 @@ impl Db {
                 modpack_row,
             )
             .optional()
+    }
+
+    pub fn modpack_readme(&self, id: i64) -> DbResult<String> {
+        self.conn().query_row("SELECT readme FROM modpacks WHERE id = ?1", [id], |r| r.get(0))
+    }
+
+    pub fn set_modpack_readme(&self, id: i64, readme: &str) -> DbResult<()> {
+        self.conn().execute("UPDATE modpacks SET readme = ?2 WHERE id = ?1", params![id, readme])?;
+        Ok(())
+    }
+
+    pub fn set_modpack_icon(&self, id: i64, icon: &str) -> DbResult<()> {
+        self.conn().execute("UPDATE modpacks SET icon = ?2 WHERE id = ?1", params![id, icon])?;
+        Ok(())
+    }
+
+    /// The blobs modpacks use as icons.
+    pub fn modpack_icons(&self) -> DbResult<Vec<String>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("SELECT DISTINCT icon FROM modpacks WHERE icon != ''")?;
+        stmt.query_map([], |r| r.get(0))?.collect()
     }
 
     /// One page of a community's modpacks whose owner, name or description contains `q`, and how many match.
@@ -973,6 +1033,52 @@ impl Db {
         self.conn().execute("DELETE FROM modpacks WHERE id = ?1", [id])?;
         Ok(())
     }
+
+    /// Liking twice, or unliking what is not liked, changes nothing.
+    pub fn set_like(&self, community: &str, package: &str, user_id: i64, liked: bool) -> DbResult<()> {
+        let conn = self.conn();
+        if liked {
+            conn.execute(
+                "INSERT OR IGNORE INTO package_likes (community, package, user_id, created) VALUES (?1, ?2, ?3, ?4)",
+                params![community, package, user_id, now()],
+            )?;
+        } else {
+            conn.execute(
+                "DELETE FROM package_likes WHERE community = ?1 AND package = ?2 AND user_id = ?3",
+                params![community, package, user_id],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Whether `user_id` likes the package, and how many accounts do.
+    pub fn likes(&self, community: &str, package: &str, user_id: Option<i64>) -> DbResult<(bool, u64)> {
+        self.conn().query_row(
+            "SELECT COALESCE(MAX(user_id = ?3), 0), COUNT(*) FROM package_likes WHERE community = ?1 AND package = ?2",
+            params![community, package, user_id],
+            |r| Ok((r.get(0)?, count(r, 1)?)),
+        )
+    }
+
+    /// Likes of each liked package of a community, by `Owner-Name`.
+    pub fn like_counts(&self, community: &str) -> DbResult<HashMap<String, u64>> {
+        let conn = self.conn();
+        let mut stmt =
+            conn.prepare("SELECT package, COUNT(*) FROM package_likes WHERE community = ?1 GROUP BY package")?;
+        stmt.query_map([community], |r| Ok((r.get(0)?, count(r, 1)?)))?.collect()
+    }
+
+    /// Likes of each liked package, by `community/Owner-Name` like download counts.
+    pub fn all_like_counts(&self) -> DbResult<HashMap<String, u64>> {
+        let conn = self.conn();
+        let mut stmt = conn
+            .prepare("SELECT community || '/' || package, COUNT(*) FROM package_likes GROUP BY community, package")?;
+        stmt.query_map([], |r| Ok((r.get(0)?, count(r, 1)?)))?.collect()
+    }
+}
+
+fn count(row: &Row, idx: usize) -> rusqlite::Result<u64> {
+    row.get::<_, i64>(idx).map(|n| n as u64)
 }
 
 #[cfg(test)]
@@ -1022,9 +1128,32 @@ mod tests {
         drop(db);
         assert!(Db::open(&path).is_ok(), "opening again migrates nothing twice");
 
-        Connection::open(&path).unwrap().execute_batch("PRAGMA user_version = 3;").unwrap();
+        Connection::open(&path).unwrap().execute_batch("PRAGMA user_version = 6;").unwrap();
         let err = Db::open(&path).err().unwrap();
-        assert!(err.contains("newer Strata Mod Host (schema 3)"), "{err}");
+        assert!(err.contains("newer Strata Mod Host (schema 6)"), "{err}");
+    }
+
+    #[test]
+    fn likes_count_each_account_once() {
+        let (_dir, db) = db();
+        let alice = db.create_account(&account("alice", "steam:1")).unwrap().id;
+        let bob = db.create_account(&account("bob", "steam:2")).unwrap().id;
+        db.set_like("valheim", "Team-Mod", alice, true).unwrap();
+        db.set_like("valheim", "Team-Mod", alice, true).unwrap();
+        db.set_like("valheim", "Team-Mod", bob, true).unwrap();
+        db.set_like("valheim", "Team-Lib", bob, true).unwrap();
+        db.set_like("other", "Team-Mod", bob, true).unwrap();
+        assert_eq!(db.likes("valheim", "Team-Mod", Some(alice)).unwrap(), (true, 2));
+        assert_eq!(db.likes("valheim", "Team-Lib", Some(alice)).unwrap(), (false, 1));
+        assert_eq!(db.likes("valheim", "team-mod", None).unwrap(), (false, 0), "names match exactly");
+        assert_eq!(db.like_counts("valheim").unwrap(), HashMap::from([("Team-Mod".into(), 2), ("Team-Lib".into(), 1)]));
+        assert_eq!(db.all_like_counts().unwrap()["other/Team-Mod"], 1);
+
+        db.set_like("valheim", "Team-Mod", alice, false).unwrap();
+        db.set_like("valheim", "Team-Mod", alice, false).unwrap();
+        assert_eq!(db.likes("valheim", "Team-Mod", Some(alice)).unwrap(), (false, 1));
+        db.conn().execute("DELETE FROM users WHERE id = ?1", [bob]).unwrap();
+        assert!(db.all_like_counts().unwrap().is_empty(), "likes go with their account");
     }
 
     #[test]
@@ -1038,9 +1167,12 @@ mod tests {
             definition,
             changelog: "",
             description: None,
+            readme: None,
+            icon: None,
             created_by: "alice",
         };
-        assert_eq!(db.push_revision(&push(None, "{1}")).unwrap(), 1);
+        let first = NewRevision { readme: Some("# Pack"), icon: Some("a1"), ..push(None, "{1}") };
+        assert_eq!(db.push_revision(&first).unwrap(), 1);
         assert!(matches!(db.push_revision(&push(None, "{x}")), Err(PushError::Exists(1))));
         assert_eq!(db.push_revision(&NewRevision { description: Some("Hi"), ..push(Some(1), "{2}") }).unwrap(), 2);
         assert!(matches!(db.push_revision(&push(Some(1), "{x}")), Err(PushError::Stale(2))));
@@ -1049,12 +1181,19 @@ mod tests {
 
         let pack = db.modpack("valheim", "team", "PACK").unwrap().expect("names match without case");
         assert_eq!((pack.latest, pack.description.as_str(), pack.name.as_str()), (2, "Hi", "Pack"));
+        assert_eq!(db.modpack_readme(pack.id).unwrap(), "# Pack", "a push without a README keeps it");
+        assert_eq!(pack.icon, "a1", "and one without an icon keeps that");
         let revisions = db.revisions(pack.id, 0, 10).unwrap();
         assert_eq!(revisions.iter().map(|r| r.revision).collect::<Vec<_>>(), [2, 1]);
         assert_eq!(db.revision(pack.id, 1).unwrap().unwrap().definition, "{1}");
         assert_eq!(db.modpacks("valheim", "pac", ModpackSort::Name, 0, 10).unwrap().0, 1);
         assert_eq!(db.modpacks("valheim", "%", ModpackSort::Name, 0, 10).unwrap().0, 0, "LIKE wildcards are literal");
         assert_eq!(db.modpack_owners().unwrap(), ["team"]);
+        db.push_revision(&NewRevision { readme: Some(""), icon: Some("b2"), ..push(Some(2), "{3}") }).unwrap();
+        assert_eq!(db.modpack_readme(pack.id).unwrap(), "");
+        assert_eq!(db.modpack_icons().unwrap(), ["b2"]);
+        db.set_modpack_icon(pack.id, "").unwrap();
+        assert!(db.modpack_icons().unwrap().is_empty());
 
         db.delete_modpack(pack.id).unwrap();
         assert!(db.revision(pack.id, 1).unwrap().is_none(), "revisions go with their modpack");

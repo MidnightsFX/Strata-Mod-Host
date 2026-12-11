@@ -1,6 +1,7 @@
 //! The server's own API: everything is scoped to a community, packages can be fetched exactly
 //! (one at a time or many in one call), and version history is included on request.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::extract::rejection::{JsonRejection, QueryRejection};
@@ -147,6 +148,7 @@ pub struct PackageOut<'a> {
     date_created: String,
     date_updated: String,
     total_downloads: u64,
+    likes: u64,
     package_url: String,
     latest: VersionOut<'a>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -195,7 +197,7 @@ fn community_out<'a>(urls: &Urls, c: &'a Community) -> CommunityOut<'a> {
     }
 }
 
-pub fn package_out<'a>(urls: &Urls, community: &'a str, p: &'a Package, history: bool) -> PackageOut<'a> {
+pub fn package_out<'a>(urls: &Urls, community: &'a str, p: &'a Package, likes: u64, history: bool) -> PackageOut<'a> {
     PackageOut {
         namespace: &p.owner,
         name: &p.name,
@@ -209,6 +211,7 @@ pub fn package_out<'a>(urls: &Urls, community: &'a str, p: &'a Package, history:
         date_created: api_date(p.date_created),
         date_updated: api_date(p.date_updated),
         total_downloads: p.total_downloads,
+        likes,
         package_url: urls.package_page(community, &p.owner, &p.name),
         latest: version_out(urls, community, p, p.latest()),
         versions: history.then(|| p.versions.iter().map(|v| version_out(urls, community, p, v)).collect()),
@@ -242,7 +245,7 @@ pub fn find_community<'a>(index: &'a Index, c: &str) -> Result<&'a Community, Ap
     index.community(c).ok_or_else(|| ApiError::not_found(format!("there is no community {c:?}")))
 }
 
-fn find_package<'a>(community: &'a Community, owner: &str, name: &str) -> Result<&'a Package, ApiError> {
+pub fn find_package<'a>(community: &'a Community, owner: &str, name: &str) -> Result<&'a Package, ApiError> {
     community
         .package(owner, name)
         .ok_or_else(|| ApiError::not_found(format!("{} has no package {owner}-{name}", community.id)))
@@ -309,7 +312,11 @@ async fn list_packages(
         per_page: usize,
         packages: Vec<PackageOut<'a>>,
     }
-    let packages = hits.into_iter().map(|p| package_out(&state.urls, &community.id, p, query.history)).collect();
+    let likes = state.db.like_counts(&community.id).map_err(ApiError::internal)?;
+    let packages = hits
+        .into_iter()
+        .map(|p| package_out(&state.urls, &community.id, p, like_count(&likes, p), query.history))
+        .collect();
     Ok(Json(Out { community: &community.id, total, page, per_page, packages }).into_response())
 }
 
@@ -328,7 +335,12 @@ async fn package(
     let index = state.index();
     let community = find_community(&index, &c)?;
     let p = find_package(community, &owner, &name)?;
-    Ok(Json(package_out(&state.urls, &community.id, p, query.history)).into_response())
+    let (_, likes) = state.db.likes(&community.id, &p.full_name, None).map_err(ApiError::internal)?;
+    Ok(Json(package_out(&state.urls, &community.id, p, likes, query.history)).into_response())
+}
+
+fn like_count(likes: &HashMap<String, u64>, p: &Package) -> u64 {
+    likes.get(&p.full_name).copied().unwrap_or(0)
 }
 
 #[derive(Deserialize)]
@@ -350,6 +362,7 @@ async fn lookup(
     }
     let index = state.index();
     let community = find_community(&index, &c)?;
+    let likes = state.db.like_counts(&community.id).map_err(ApiError::internal)?;
 
     #[derive(Serialize)]
     struct Found<'a> {
@@ -381,7 +394,8 @@ async fn lookup(
                 }
             },
         };
-        out.results.push(Found { id, package: package_out(&state.urls, &community.id, p, body.history), version });
+        let package = package_out(&state.urls, &community.id, p, like_count(&likes, p), body.history);
+        out.results.push(Found { id, package, version });
     }
     Ok(Json(out).into_response())
 }
@@ -588,7 +602,7 @@ mod tests {
         let mine = c("my-game").await.json();
         assert_eq!(
             mine["modpacks"],
-            json!({"formats": [2], "mod_kinds": ["workshop"], "config_dirs": ["Saved/Config/"]})
+            json!({"formats": [2], "mod_kinds": ["workshop"], "config_dirs": ["Saved/Config/"], "max_readme": 100000, "max_icon": 524288})
         );
         assert_eq!(mine["nexus_domain"], "mygame");
     }

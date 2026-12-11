@@ -158,7 +158,8 @@ pub async fn current_user(State(state): State<Arc<AppState>>, headers: HeaderMap
 }
 
 /// Who the request's Bearer token publishes as. `current_user` shares this so the two cannot disagree about a
-/// token; only publishing passes `record`, which stamps the token's last use and saves a config admin's approval.
+/// token; only requests that change something pass `record`, which stamps the token's last use and saves a config
+/// admin's approval.
 pub(crate) fn authenticate(state: &AppState, headers: &HeaderMap, record: bool) -> Result<Uploader, ApiError> {
     let unauthorized =
         || ApiError::new(StatusCode::UNAUTHORIZED, "a valid `Authorization: Bearer <token>` header is required");

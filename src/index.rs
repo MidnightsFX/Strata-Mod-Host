@@ -240,12 +240,21 @@ struct Listing {
     metadata: Option<Stamp>,
 }
 
+/// What an index was built from; a scan that finds the same again builds nothing.
+#[derive(PartialEq)]
+struct Fingerprint {
+    listings: Vec<Listing>,
+    ignored: Vec<String>,
+    downloads_generation: u64,
+    likes: HashMap<String, u64>,
+}
+
 pub struct Scanner {
     config: Arc<Config>,
     urls: Urls,
     zips: HashMap<PathBuf, (Stamp, Result<Arc<PackageFile>, String>)>,
     metadata: HashMap<PathBuf, (Stamp, Result<Metadata, String>)>,
-    fingerprint: Option<(Vec<Listing>, Vec<String>, u64)>,
+    fingerprint: Option<Fingerprint>,
     previous: Option<Arc<Index>>,
 }
 
@@ -254,18 +263,23 @@ impl Scanner {
         Scanner { config, urls, zips: HashMap::new(), metadata: HashMap::new(), fingerprint: None, previous: None }
     }
 
-    /// Returns a new index when a package zip, a `packages.yaml` or a download count changed.
-    /// Zips are only re-read when their size or modification time changed.
-    pub fn scan(&mut self, downloads: &HashMap<String, u64>, downloads_generation: u64) -> Option<Arc<Index>> {
+    /// Returns a new index when a package zip, a `packages.yaml`, a download count or a like count changed.
+    /// Zips are only re-read when their size or modification time changed. `likes` is keyed like `downloads`.
+    pub fn scan(
+        &mut self,
+        downloads: &HashMap<String, u64>,
+        downloads_generation: u64,
+        likes: HashMap<String, u64>,
+    ) -> Option<Arc<Index>> {
         let (listings, ignored) = self.list();
-        let fingerprint = (listings, ignored, downloads_generation);
+        let fingerprint = Fingerprint { listings, ignored, downloads_generation, likes };
         if self.fingerprint.as_ref() == Some(&fingerprint) {
             return None;
         }
-        for folder in &fingerprint.1 {
+        for folder in &fingerprint.ignored {
             warn!(folder = %folder, "ignored: community folder names may only use a-z, 0-9 and -");
         }
-        let index = Arc::new(self.build(&fingerprint.0, downloads));
+        let index = Arc::new(self.build(&fingerprint.listings, downloads, &fingerprint.likes));
         self.fingerprint = Some(fingerprint);
         self.previous = Some(index.clone());
         Some(index)
@@ -304,12 +318,12 @@ impl Scanner {
         (listings, ignored)
     }
 
-    fn build(&mut self, listings: &[Listing], downloads: &HashMap<String, u64>) -> Index {
+    fn build(&mut self, listings: &[Listing], downloads: &HashMap<String, u64>, likes: &HashMap<String, u64>) -> Index {
         let mut chunks = HashMap::new();
         let mut communities = Vec::new();
         let mut live = HashSet::new();
         for listing in listings {
-            communities.push(self.build_community(listing, downloads, &mut chunks, &mut live));
+            communities.push(self.build_community(listing, downloads, likes, &mut chunks, &mut live));
         }
         self.zips.retain(|path, _| live.contains(path));
         self.metadata.retain(|path, _| live.contains(path));
@@ -336,6 +350,7 @@ impl Scanner {
         &mut self,
         listing: &Listing,
         downloads: &HashMap<String, u64>,
+        likes: &HashMap<String, u64>,
         chunks: &mut HashMap<(String, String), Chunk>,
         live: &mut HashSet<PathBuf>,
     ) -> Community {
@@ -393,8 +408,13 @@ impl Scanner {
         let by_id = packages.iter().enumerate().map(|(i, p)| (p.full_name.clone(), i)).collect();
         let categories = categories(cfg, &packages);
 
-        let package_json: Vec<Vec<u8>> =
-            packages.iter().map(|p| v1::package_json(&listing.id, p, &self.urls)).collect();
+        let package_json: Vec<Vec<u8>> = packages
+            .iter()
+            .map(|p| {
+                let likes = likes.get(&download_key(&listing.id, &p.full_name)).copied().unwrap_or(0);
+                v1::package_json(&listing.id, p, likes, &self.urls)
+            })
+            .collect();
         let v1_json = Bytes::from(json_array(&package_json));
         let previous = self.previous.as_ref().and_then(|i| i.community(&listing.id));
         let last_modified = match previous {

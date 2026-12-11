@@ -1,3 +1,8 @@
+**0.3.0**
+- Modpacks can have a README, shown on their page, which their authors can replace at any time.
+- Modpacks can have an icon, shown in listings and on their page, which their authors can change at any time.
+- Signed-in people can like packages on the site or from their mod manager, and everyone sees how many likes a package has.
+
 **0.2.0**
 - Modpacks for Conan Exiles, RimWorld and Minecraft, with Steam Workshop, CurseForge, Modrinth and official mods, a load order and the game version they are made for.
 - A game can hold only modpacks, with no package listing or uploads.

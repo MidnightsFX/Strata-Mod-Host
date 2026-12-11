@@ -1,8 +1,8 @@
 //! Signing Strata in to push modpacks. Strata opens `/strata/authorize/` in the browser; once the person signs in and
 //! approves, the page hands Strata a one-time code through a `strata://auth` link (or to paste), and Strata trades it
-//! at `POST /api/v2/auth/token` for an API token that may only push modpacks. Strata sends sha256 of a secret of its
-//! own with the request and the secret with the code (PKCE), so a code read off the screen or a link is useless to
-//! anyone else.
+//! at `POST /api/v2/auth/token` for an API token that pushes modpacks and likes packages but cannot publish packages.
+//! Strata sends sha256 of a secret of its own with the request and the secret with the code (PKCE), so a code read off
+//! the screen or a link is useless to anyone else.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -99,7 +99,7 @@ async fn authorize_page(
                 p.error { "You are not in a team yet. A modpack is published under a team: create or join one on your "
                     a href=(state.urls.path("/account/#teams")) { "account page" } " first." }
             } @else {
-                p { "It can publish and update modpacks of " (viewer.team_names().join(", ")) ". It cannot upload mod files." }
+                p { "It can publish and update modpacks of " (viewer.team_names().join(", ")) ", and like packages for you. It cannot upload mod files." }
             }
             p.muted { "Approve only if you started this from Strata just now. You can revoke it any time on your account page." }
             form.row method="post" action=(state.urls.path("/strata/authorize")) {

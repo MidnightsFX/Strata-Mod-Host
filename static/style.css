@@ -337,7 +337,8 @@ ul.modpacks {
   gap: 14px;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
 }
-ul.modpacks li { padding: 14px 16px; }
+ul.modpacks li { padding: 14px 16px; display: flex; gap: 14px; align-items: flex-start; }
+ul.modpacks li > div { min-width: 0; }
 ul.modpacks h3 a { color: var(--text); }
 ul.modpacks p { margin: 6px 0 0; }
 
@@ -359,6 +360,9 @@ ul.modpacks p { margin: 6px 0 0; }
 .pkg-head { grid-area: head; display: flex; gap: 22px; align-items: flex-start; margin-bottom: 20px; }
 .pkg-page .pkg-head { margin: 0; }
 .pkg-head > img { flex: none; border-radius: 14px; box-shadow: var(--shadow); }
+.pack-icon { flex: none; width: 56px; height: 56px; border-radius: 12px; object-fit: cover; background: var(--panel-2); }
+span.pack-icon { display: grid; place-items: center; font-size: 26px; font-weight: 700; color: var(--muted); }
+.pkg-head > .pack-icon { width: 128px; height: 128px; font-size: 56px; border-radius: 14px; box-shadow: var(--shadow); }
 .pkg-head h1 { font-size: 2.1em; margin: 0; line-height: 1.15; overflow-wrap: anywhere; }
 .pkg-head .by { justify-content: flex-start; margin: 4px 0 10px; font-size: 0.95em; }
 .pkg-head p { margin: 0 0 10px; }
@@ -369,6 +373,9 @@ ul.modpacks p { margin: 6px 0 0; }
 a.button.big { justify-content: center; padding: 12px 16px; font-size: 1.05em; }
 .side-links { display: flex; gap: 20px; justify-content: center; margin: 0; }
 .side-links a { display: inline-flex; gap: 6px; align-items: center; }
+.likes { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+.likes button { padding: 6px 14px; }
+.likes button.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 .side-panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
 .side-panel h2 { margin: 0 0 10px; font-size: 0.75em; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
 .side-panel p { margin: 0; }
@@ -438,7 +445,7 @@ th { color: var(--muted); font-weight: 600; font-size: 0.9em; }
   .hero-cover { display: none; }
   .games { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 20px 14px; }
   .pkg-head { flex-direction: column; }
-  .pkg-head > img { width: 96px; height: 96px; }
+  .pkg-head > img, .pkg-head > .pack-icon { width: 96px; height: 96px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

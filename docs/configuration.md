@@ -39,8 +39,8 @@ set `docs_url`; `docs_url: ""` removes the link.
 | `/` | the Strata buttons, and each community as its game's cover art with package, download and modpack counts |
 | `/c/{community}/` | the game's art and the Strata buttons, packages as cards with search, category filter, sort and paging, the URLs to add the community to a mod manager, and the skipped files. A community without packages leads to its modpacks |
 | `/c/{community}/p/{owner}/{name}/` | the README, changelog and versions with download links in tabs, beside the download button, numbers, linked dependencies, incompatibilities and load priority |
-| `/c/{community}/modpacks/` | the community's modpacks |
-| `/c/{community}/modpacks/{owner}/{name}/` | a modpack's mods with links to where they come from, its load order, the game version it is made for, its settings files, the changes of each revision, and a **Subscribe in Strata** button where Strata follows the community's modpacks |
+| `/c/{community}/modpacks/` | the community's modpacks, with their icons |
+| `/c/{community}/modpacks/{owner}/{name}/` | a modpack's icon and README, its mods with links to where they come from, its load order, the game version it is made for, its settings files, the changes of each revision, and a **Subscribe in Strata** button where Strata follows the community's modpacks |
 | `/signin/`, `/signup/`, `/forgot/` | signing in, creating a password account, resetting a password |
 | `/account/` | username, sign-in methods, email and password, teams and API tokens |
 | `/teams/{name}/` | a team's members and packages |

@@ -18,7 +18,7 @@ use axum::extract::rejection::{BytesRejection, JsonRejection, QueryRejection};
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, put};
 use axum::{Json, Router};
 use chrono::DateTime;
 use serde::{Deserialize, Serialize};
@@ -27,6 +27,7 @@ use serde_json::{Value, json};
 use crate::account::is_team_name;
 use crate::config::Config;
 use crate::db::{Modpack, ModpackSort, NewRevision, PushError, Revision};
+use crate::images;
 use crate::index::{api_date, sha256_hex};
 use crate::manifest::is_name;
 use crate::publish::{Uploader, authenticate};
@@ -51,6 +52,11 @@ const MAX_ENVIRONMENT: usize = 16;
 /// The manifest's limit for a package description.
 const MAX_DESCRIPTION: usize = 250;
 const MAX_CHANGELOG: usize = 10_000;
+/// Well under the push's 2 MB body limit even when JSON escaping doubles it.
+const MAX_README: usize = 100_000;
+/// Listings show up to 100 icons at once.
+const MAX_ICON: usize = 512 << 10;
+const MAX_ICON_SIDE: u32 = 1024;
 const MAX_PER_PAGE: usize = 100;
 
 /// Where a mod comes from. `Custom` is a Thunderstore-style source the definition lists in `sources`.
@@ -169,6 +175,11 @@ pub struct PackRules {
     pub formats: Vec<u32>,
     pub mod_kinds: Vec<Kind>,
     pub config_dirs: Vec<String>,
+    /// The longest README a push may carry, in characters. Clients read its absence as a server
+    /// that takes none.
+    pub max_readme: usize,
+    /// The largest icon a modpack may have, in bytes. Clients read its absence as a server that takes none.
+    pub max_icon: usize,
 }
 
 impl PackRules {
@@ -181,7 +192,7 @@ impl PackRules {
         if strata_modpacks {
             formats.push(2);
         }
-        PackRules { formats, mod_kinds, config_dirs }
+        PackRules { formats, mod_kinds, config_dirs, max_readme: MAX_README, max_icon: MAX_ICON }
     }
 
     /// A path relative to the settings folder it sits in.
@@ -765,11 +776,11 @@ pub fn blob_path(config: &Config, sha: &str) -> PathBuf {
     config.data_dir.join("blobs").join(&sha[..2]).join(sha)
 }
 
-/// Removes stored settings files no revision names. A push uploads its files before it names them, so only files
-/// older than `min_age` go. A stored definition that is not JSON stops the cleanup, since the files it names are
-/// unknown.
+/// Removes stored settings files and icons no revision or modpack names. A push uploads its files before it names
+/// them, so only files older than `min_age` go. A stored definition that is not JSON stops the cleanup, since the
+/// files it names are unknown.
 pub fn remove_unused_blobs(state: &AppState, min_age: Duration) -> Result<usize, String> {
-    let mut used = HashSet::new();
+    let mut used: HashSet<String> = state.db.modpack_icons().map_err(|e| e.to_string())?.into_iter().collect();
     for json in state.db.all_definitions().map_err(|e| e.to_string())? {
         let d: Value = serde_json::from_str(&json).map_err(|e| format!("a stored definition: {e}"))?;
         let files = d.get("config").and_then(Value::as_array).into_iter().flatten();
@@ -808,6 +819,8 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route(pack, get(summary))
         .route(&format!("{pack}/revisions"), get(revisions).post(push))
         .route(&format!("{pack}/revisions/{{revision}}"), get(revision))
+        .route(&format!("{pack}/readme"), put(set_readme))
+        .route(&format!("{pack}/icon"), put(set_icon))
         .route("/api/v2/blobs/{sha}", get(blob).put(put_blob).layer(DefaultBodyLimit::max(MAX_FILE)))
 }
 
@@ -824,6 +837,7 @@ struct ModpackOut<'a> {
     date_created: String,
     date_updated: String,
     latest_revision: i64,
+    icon_url: Option<String>,
     page_url: String,
     revisions_url: String,
 }
@@ -837,6 +851,7 @@ fn modpack_out<'a>(urls: &Urls, p: &'a Modpack) -> ModpackOut<'a> {
         date_created: date(p.created),
         date_updated: date(p.updated),
         latest_revision: p.latest,
+        icon_url: (!p.icon.is_empty()).then(|| urls.blob(&p.icon)),
         page_url: urls.modpack_page(&p.community, &p.owner, &p.name),
         revisions_url: urls.modpack_revisions(&p.community, &p.owner, &p.name),
     }
@@ -970,14 +985,105 @@ struct PushBody {
     #[serde(default)]
     changelog: String,
     description: Option<String>,
+    readme: Option<String>,
+    icon: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReadmeBody {
+    readme: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct IconBody {
+    icon: String,
 }
 
 fn json_status(status: StatusCode, body: serde_json::Value) -> Response {
     (status, Json(body)).into_response()
 }
 
+fn checked_readme<'a>(readme: &'a str, rules: &PackRules) -> Result<&'a str, ApiError> {
+    let readme = readme.trim();
+    if readme.chars().count() > rules.max_readme {
+        return Err(ApiError::bad_request(format!("the README is at most {} characters", rules.max_readme)));
+    }
+    Ok(readme)
+}
+
+/// `PUT …/readme`: replaces the README without a revision, so subscribers have nothing to update.
+async fn set_readme(
+    State(state): State<Arc<AppState>>,
+    Path((c, owner, name)): Path<(String, String, String)>,
+    headers: HeaderMap,
+    body: Result<Json<ReadmeBody>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let uploader = authenticate(&state, &headers, true)?;
+    let Json(body) = body.map_err(|e| ApiError::bad_request(e.body_text()))?;
+    if !uploader.may_publish(&owner) {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, uploader.refusal(&owner)));
+    }
+    let pack = find_modpack(&state, &c, &owner, &name)?;
+    let readme = checked_readme(&body.readme, &find_community(&state.index(), &c)?.modpacks)?;
+    state.db.set_modpack_readme(pack.id, readme).map_err(ApiError::internal)?;
+    tracing::info!(uploader = %uploader.label(), community = %c, "replaced the README of modpack {owner}/{name}");
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+/// Why `bytes` cannot be a modpack's icon, if it cannot.
+fn icon_problem(bytes: &[u8], rules: &PackRules) -> Option<String> {
+    if bytes.len() > rules.max_icon {
+        return Some(format!("the icon is at most {} KiB", rules.max_icon >> 10));
+    }
+    let Some(image) = images::sniff(bytes) else { return Some("the icon is not a PNG, JPEG or WebP image".into()) };
+    (image.width > MAX_ICON_SIDE || image.height > MAX_ICON_SIDE)
+        .then(|| format!("the icon is {}x{} pixels; it is at most {MAX_ICON_SIDE} a side", image.width, image.height))
+}
+
+/// Checks the icon a push or `PUT …/icon` names: false when the server does not have it yet, so the client uploads
+/// it first.
+async fn icon_stored(config: &Config, sha: &str, rules: &PackRules) -> Result<bool, ApiError> {
+    if !is_sha256(sha) {
+        return Err(ApiError::bad_request("the icon is named by its sha256: 64 lowercase hex digits"));
+    }
+    match tokio::fs::read(blob_path(config, sha)).await {
+        Ok(bytes) => icon_problem(&bytes, rules).map_or(Ok(true), |e| Err(ApiError::bad_request(e))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(ApiError::internal(e)),
+    }
+}
+
+fn upload_first(what: &str, missing: &[&str]) -> Response {
+    json_status(StatusCode::UNPROCESSABLE_ENTITY, json!({"error": format!("upload {what} first"), "missing": missing}))
+}
+
+/// `PUT …/icon`: sets the icon to an uploaded image, or removes it when empty, without a revision.
+async fn set_icon(
+    State(state): State<Arc<AppState>>,
+    Path((c, owner, name)): Path<(String, String, String)>,
+    headers: HeaderMap,
+    body: Result<Json<IconBody>, JsonRejection>,
+) -> Result<Response, ApiError> {
+    let uploader = authenticate(&state, &headers, true)?;
+    let Json(body) = body.map_err(|e| ApiError::bad_request(e.body_text()))?;
+    if !uploader.may_publish(&owner) {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, uploader.refusal(&owner)));
+    }
+    let pack = find_modpack(&state, &c, &owner, &name)?;
+    let rules = find_community(&state.index(), &c)?.modpacks.clone();
+    let icon = body.icon.trim();
+    if !icon.is_empty() && !icon_stored(&state.config, icon, &rules).await? {
+        return Ok(upload_first("the icon", &[icon]));
+    }
+    state.db.set_modpack_icon(pack.id, icon).map_err(ApiError::internal)?;
+    tracing::info!(uploader = %uploader.label(), community = %c, "replaced the icon of modpack {owner}/{name}");
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
 /// `POST …/revisions`: stores the next revision, or creates the modpack with revision 1 when `base_revision` is null.
-/// Answers 422 with the config files the server lacks (upload them to `/api/v2/blobs/{sha256}`, then push again),
+/// Answers 422 with the config files and icon the server lacks (upload them to `/api/v2/blobs/{sha256}`, then push again),
 /// and 409 with the latest revision when someone pushed since `base_revision`.
 async fn push(
     State(state): State<Arc<AppState>>,
@@ -1004,6 +1110,8 @@ async fn push(
     if body.changelog.chars().count() > MAX_CHANGELOG {
         return Err(ApiError::bad_request(format!("the changelog is at most {MAX_CHANGELOG} characters")));
     }
+    let readme = body.readme.as_deref().map(|r| checked_readme(r, &rules)).transpose()?;
+    let icon = body.icon.as_deref().map(str::trim);
 
     let mut missing: Vec<&str> = definition
         .config()
@@ -1011,13 +1119,15 @@ async fn push(
         .map(|f| f.sha256.as_str())
         .filter(|sha| !blob_path(&state.config, sha).is_file())
         .collect();
+    if let Some(sha) = icon.filter(|i| !i.is_empty())
+        && !icon_stored(&state.config, sha, &rules).await?
+    {
+        missing.push(sha);
+    }
     missing.sort_unstable();
     missing.dedup();
     if !missing.is_empty() {
-        return Ok(json_status(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            json!({"error": "upload these config files first", "missing": missing}),
-        ));
+        return Ok(upload_first("these files", &missing));
     }
 
     let definition = definition.to_json();
@@ -1030,6 +1140,8 @@ async fn push(
         definition: &definition,
         changelog: body.changelog.trim(),
         description,
+        readme,
+        icon,
         created_by: &created_by,
     });
     match pushed {
@@ -1060,8 +1172,9 @@ async fn blob(State(state): State<Arc<AppState>>, Path(sha): Path<String>) -> Re
     match tokio::fs::read(blob_path(&state.config, &sha)).await {
         Ok(bytes) => Ok((
             [
-                (header::CONTENT_TYPE, "application/octet-stream"),
+                (header::CONTENT_TYPE, images::sniff(&bytes).map_or("application/octet-stream", |i| i.mime)),
                 (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
             ],
             bytes,
         )
@@ -1071,7 +1184,7 @@ async fn blob(State(state): State<Arc<AppState>>, Path(sha): Path<String>) -> Re
     }
 }
 
-/// `PUT /api/v2/blobs/{sha256}`: stores a config file a push is going to name. The name must be the body's sha256.
+/// `PUT /api/v2/blobs/{sha256}`: stores a config file or icon a push is going to name. The name must be the body's sha256.
 async fn put_blob(
     State(state): State<Arc<AppState>>,
     Path(sha): Path<String>,
@@ -1352,6 +1465,106 @@ pub(crate) mod tests {
         assert_eq!(s.get(&format!("{PACK}/revisions/1")).await.json()["definition"], ok, "stored as sent");
     }
 
+    async fn put_readme(s: &TestServer, uri: &str, token: Option<&str>, body: Value) -> TestResponse {
+        let mut req = Request::put(format!("{uri}/readme")).header(header::CONTENT_TYPE, "application/json");
+        if let Some(token) = token {
+            req = req.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
+        s.send(req.body(Body::from(body.to_string())).unwrap()).await
+    }
+
+    #[tokio::test]
+    async fn authors_replace_the_readme_without_a_revision() {
+        let s = server().await;
+        let readme = |text: &str| json!({"readme": text});
+        let early = put_readme(&s, PACK, Some(TOKEN), readme("# New")).await;
+        assert_eq!(early.status, StatusCode::NOT_FOUND, "{}", early.text());
+        assert_eq!(push(&s, None, definition(json!([]), json!([]))).await.status, StatusCode::CREATED);
+
+        assert_eq!(put_readme(&s, PACK, None, readme("# New")).await.status, StatusCode::UNAUTHORIZED);
+        let elsewhere = "/api/v2/communities/valheim/modpacks/Else/Pack";
+        assert_eq!(put_readme(&s, elsewhere, Some(TOKEN), readme("# New")).await.status, StatusCode::FORBIDDEN);
+        let long = put_readme(&s, PACK, Some(TOKEN), readme(&"a".repeat(100_001))).await;
+        assert_eq!(long.status, StatusCode::BAD_REQUEST, "{}", long.text());
+        let extra = put_readme(&s, PACK, Some(TOKEN), json!({"readme": "x", "extra": 1})).await;
+        assert_eq!(extra.status, StatusCode::BAD_REQUEST);
+
+        let ok = put_readme(&s, PACK, Some(TOKEN), readme("  # New\n\nText\n")).await;
+        assert_eq!(ok.status, StatusCode::NO_CONTENT, "{}", ok.text());
+        let pack = s.state.db.modpack("valheim", "Team", "Pack").unwrap().unwrap();
+        assert_eq!(s.state.db.modpack_readme(pack.id).unwrap(), "# New\n\nText");
+        assert_eq!(pack.latest, 1, "subscribers have no revision to fetch");
+    }
+
+    async fn put_icon(s: &TestServer, token: Option<&str>, icon: &str) -> TestResponse {
+        let mut req = Request::put(format!("{PACK}/icon")).header(header::CONTENT_TYPE, "application/json");
+        if let Some(token) = token {
+            req = req.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
+        s.send(req.body(Body::from(json!({"icon": icon}).to_string())).unwrap()).await
+    }
+
+    #[tokio::test]
+    async fn icons_are_uploaded_then_named_by_a_push_or_put() {
+        let s = server().await;
+        let icon = png(256, 256);
+        let sha = sha256_hex(&icon);
+        let body = |base: Option<i64>, icon: &str| json!({"base_revision": base, "definition": definition(json!([]), json!([])), "icon": icon});
+        let first = push_as(&s, PACK, TOKEN, body(None, &sha)).await;
+        assert_eq!(first.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", first.text());
+        assert_eq!(first.json()["missing"], json!([sha]));
+        assert_eq!(push_as(&s, PACK, TOKEN, body(None, "ABC")).await.status, StatusCode::BAD_REQUEST);
+        assert_eq!(put_blob(&s, TOKEN, &sha, icon.clone()).await.status, StatusCode::CREATED);
+        assert_eq!(push_as(&s, PACK, TOKEN, body(None, &sha)).await.status, StatusCode::CREATED);
+
+        let url = format!("http://modhost.test/api/v2/blobs/{sha}");
+        assert_eq!(s.get(PACK).await.json()["icon_url"], url);
+        assert_eq!(s.get("/api/v2/communities/valheim/modpacks").await.json()["modpacks"][0]["icon_url"], url);
+        let served = s.get(&format!("/api/v2/blobs/{sha}")).await;
+        assert_eq!((served.status, served.body.to_vec()), (StatusCode::OK, icon));
+        assert_eq!(served.headers["content-type"], "image/png");
+        assert_eq!(served.headers["x-content-type-options"], "nosniff");
+        assert_eq!(push(&s, Some(1), definition(json!([]), json!([]))).await.status, StatusCode::CREATED);
+        assert_eq!(s.get(PACK).await.json()["icon_url"], url, "a push without one keeps it");
+
+        let other = png(64, 32);
+        let other_sha = sha256_hex(&other);
+        assert_eq!(put_icon(&s, None, &other_sha).await.status, StatusCode::UNAUTHORIZED);
+        let early = put_icon(&s, Some(TOKEN), &other_sha).await;
+        assert_eq!(
+            (early.status, early.json()["missing"].clone()),
+            (StatusCode::UNPROCESSABLE_ENTITY, json!([other_sha]))
+        );
+        put_blob(&s, TOKEN, &other_sha, other).await;
+        assert_eq!(put_icon(&s, Some(TOKEN), &other_sha).await.status, StatusCode::NO_CONTENT);
+        let pack = s.state.db.modpack("valheim", "Team", "Pack").unwrap().unwrap();
+        assert_eq!((pack.icon.as_str(), pack.latest), (other_sha.as_str(), 2), "changed without a revision");
+
+        assert_eq!(put_icon(&s, Some(TOKEN), "").await.status, StatusCode::NO_CONTENT);
+        assert_eq!(s.get(PACK).await.json()["icon_url"], Value::Null, "an empty one removes it");
+    }
+
+    #[tokio::test]
+    async fn icons_are_small_raster_images() {
+        let s = server().await;
+        assert_eq!(push(&s, None, definition(json!([]), json!([]))).await.status, StatusCode::CREATED);
+        let mut heavy = png(256, 256);
+        heavy.resize(MAX_ICON + 1, 0);
+        for (bytes, error) in [
+            (b"<svg xmlns='http://www.w3.org/2000/svg'/>".to_vec(), "not a PNG, JPEG or WebP"),
+            (png(2048, 256), "2048x256 pixels"),
+            (heavy, "at most 512 KiB"),
+        ] {
+            let sha = sha256_hex(&bytes);
+            put_blob(&s, TOKEN, &sha, bytes).await;
+            let r = put_icon(&s, Some(TOKEN), &sha).await;
+            assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.text());
+            assert!(r.json()["error"].as_str().unwrap().contains(error), "{}", r.text());
+        }
+        let svg = s.get(&format!("/api/v2/blobs/{}", sha256_hex(b"<svg xmlns='http://www.w3.org/2000/svg'/>"))).await;
+        assert_eq!(svg.headers["content-type"], "application/octet-stream", "only raster images are served as images");
+    }
+
     #[tokio::test]
     async fn lists_and_searches_a_communitys_modpacks() {
         let s = server().await;
@@ -1393,8 +1606,12 @@ pub(crate) mod tests {
         assert!(!blob_path(&s.state.config, &sha256_hex(&young)).exists());
         assert!(blob_path(&s.state.config, &sha256_hex(&dropped)).exists(), "revision 1 still names it");
         let pack = s.state.db.modpack("valheim", "Team", "Pack").unwrap().unwrap();
+        let icon = png(64, 64);
+        put_blob(&s, TOKEN, &sha256_hex(&icon), icon.clone()).await;
+        assert_eq!(put_icon(&s, Some(TOKEN), &sha256_hex(&icon)).await.status, StatusCode::NO_CONTENT);
+        assert_eq!(remove_unused_blobs(&s.state, Duration::ZERO).unwrap(), 0, "the icon is in use");
         s.state.db.delete_modpack(pack.id).unwrap();
-        assert_eq!(remove_unused_blobs(&s.state, Duration::ZERO).unwrap(), 2);
+        assert_eq!(remove_unused_blobs(&s.state, Duration::ZERO).unwrap(), 3);
     }
 
     #[tokio::test]
@@ -1417,6 +1634,8 @@ pub(crate) mod tests {
             definition: "{not json",
             changelog: "",
             description: None,
+            readme: None,
+            icon: None,
             created_by: "test",
         };
         s.state.db.push_revision(&damaged).unwrap();

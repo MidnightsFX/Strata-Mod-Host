@@ -13,7 +13,7 @@ site_name: Strata Mod Host
 communities:
   - identifier: valheim               # the folder: packages/valheim
     name: Valheim
-    wiki_url: https://valheim.fandom.com
+    wiki_url: https://valheim.weirdgloop.org
     # discord_url: https://discord.gg/your-invite
     categories: [Mods, Modpacks, Libraries, Tools, Client-side, Server-side]
     # default_owner: MyTeam

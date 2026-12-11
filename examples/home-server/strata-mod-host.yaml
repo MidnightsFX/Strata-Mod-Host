@@ -18,7 +18,7 @@ max_upload_mb: 100
 communities:
   - identifier: valheim               # the folder: packages/valheim
     name: Valheim
-    wiki_url: https://valheim.fandom.com
+    wiki_url: https://valheim.weirdgloop.org
     categories: [Mods, Modpacks, Libraries, Tools, Client-side, Server-side]
 
 # Sign-in methods. Secrets go in .env, not here.

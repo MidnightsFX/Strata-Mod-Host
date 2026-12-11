@@ -1,4 +1,4 @@
-//! The site's modpack pages: a community's modpacks, and one modpack with its mods, config files and history.
+//! The site's modpack pages: a community's modpacks, and one modpack with its README, mods, config files and history.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -118,12 +118,15 @@ async fn list_page(
         ul.modpacks {
             @for p in &packs {
                 li {
-                    h3 {
-                        a href=(state.urls.modpack_page(&c, &p.owner, &p.name)) { (p.name) }
-                        " " span.muted { "by " (p.owner) }
+                    (pack_icon(&state, p, 56))
+                    div {
+                        h3 {
+                            a href=(state.urls.modpack_page(&c, &p.owner, &p.name)) { (p.name) }
+                            " " span.muted { "by " (p.owner) }
+                        }
+                        @if !p.description.is_empty() { p { (p.description) } }
+                        p.meta { "Revision " (p.latest) " · updated " (date(p.updated)) }
                     }
-                    @if !p.description.is_empty() { p { (p.description) } }
-                    p.meta { "Revision " (p.latest) " · updated " (date(p.updated)) }
                 }
             }
         }
@@ -239,6 +242,19 @@ fn diff_list(d: &Diff) -> Markup {
     }
 }
 
+/// The modpack's icon, or its first letter on a tile for one without.
+fn pack_icon(state: &AppState, pack: &Modpack, size: u32) -> Markup {
+    html! {
+        @if pack.icon.is_empty() {
+            span.pack-icon aria-hidden="true" {
+                (pack.name.chars().next().unwrap_or('?').to_ascii_uppercase())
+            }
+        } @else {
+            img.pack-icon src=(state.urls.blob(&pack.icon)) alt="" width=(size) height=(size) loading="lazy";
+        }
+    }
+}
+
 fn can_manage(viewer: Option<&Viewer>, pack: &Modpack) -> bool {
     viewer.is_some_and(|v| v.is_admin || v.member_of(&pack.owner))
 }
@@ -253,10 +269,10 @@ async fn modpack_page(
         return pages::not_found(&state, viewer.as_ref(), &format!("There is no community {c}."));
     };
     let found = state.db.modpack(&c, &owner, &name).and_then(|p| match p {
-        Some(p) => state.db.revisions(p.id, 0, HISTORY + 1).map(|r| Some((p, r))),
+        Some(p) => Ok(Some((state.db.revisions(p.id, 0, HISTORY + 1)?, state.db.modpack_readme(p.id)?, p))),
         None => Ok(None),
     });
-    let (pack, revisions) = match found {
+    let (revisions, readme, pack) = match found {
         Ok(Some(found)) => found,
         Ok(None) => {
             return pages::not_found(
@@ -291,6 +307,7 @@ async fn modpack_page(
             span { (pack.name) }
         }
         header.pkg-head {
+            (pack_icon(&state, &pack, 128))
             div {
                 h1 { (pack.name) }
                 p.by { "by " (pack.owner) }
@@ -305,6 +322,7 @@ async fn modpack_page(
                 @if let Some(line) = environment_line(&c, &latest.environment) { p { "For " (line) } }
             }
         }
+        @if !readme.is_empty() { section.markdown { (PreEscaped(render_markdown(&readme))) } }
         section {
             h2 { "Mods (" (latest.mods.len()) ")" }
             @if latest.mods.is_empty() {
@@ -485,6 +503,52 @@ mod tests {
         assert!(page.contains("<code>a.cfg</code>"));
         assert!(!page.contains("Delete modpack"), "visitors cannot delete");
         assert_eq!(s.get("/c/valheim/modpacks/Team/Nope/").await.status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn the_readme_shows_on_the_page() {
+        let s = server().await;
+        let uri = "/api/v2/communities/valheim/modpacks/Team/Pack";
+        let body = |base: Option<i64>, readme: &str| json!({"base_revision": base, "definition": definition(json!([]), json!([])), "readme": readme});
+        let long = push_as(&s, uri, TOKEN, body(None, &"a".repeat(100_001))).await;
+        assert_eq!(long.status, StatusCode::BAD_REQUEST, "{}", long.text());
+        assert!(long.json()["error"].as_str().unwrap().contains("README is at most 100000"));
+
+        let readme = "# Cozy\n\nBuild **slowly**.\n<script>alert(1)</script>";
+        assert_eq!(push_as(&s, uri, TOKEN, body(None, readme)).await.status, StatusCode::CREATED);
+        let page = s.get("/c/valheim/modpacks/Team/Pack/").await.text();
+        assert!(page.contains("<h1>Cozy</h1>") && page.contains("<strong>slowly</strong>"), "{page}");
+        assert!(!page.contains("alert(1)"), "the README is sanitized");
+        assert!(s.get(uri).await.json().get("readme").is_none(), "what subscribers poll stays small");
+
+        assert_eq!(push(&s, Some(1), definition(json!([]), json!([]))).await.status, StatusCode::CREATED);
+        assert!(
+            s.get("/c/valheim/modpacks/Team/Pack/").await.text().contains("<h1>Cozy</h1>"),
+            "a push without one keeps it"
+        );
+        assert_eq!(push_as(&s, uri, TOKEN, body(Some(2), "")).await.status, StatusCode::CREATED);
+        assert!(!s.get("/c/valheim/modpacks/Team/Pack/").await.text().contains("Cozy"), "an empty one removes it");
+    }
+
+    #[tokio::test]
+    async fn icons_show_on_the_list_and_the_page() {
+        let s = server().await;
+        assert_eq!(push(&s, None, definition(json!([]), json!([]))).await.status, StatusCode::CREATED);
+        let tile = r#"<span class="pack-icon" aria-hidden="true">P</span>"#;
+        assert!(s.get("/c/valheim/modpacks/").await.text().contains(tile), "a lettered tile without one");
+        assert!(s.get("/c/valheim/modpacks/Team/Pack/").await.text().contains(tile));
+
+        let icon = png(256, 256);
+        let sha = sha256_hex(&icon);
+        put_blob(&s, TOKEN, &sha, icon).await;
+        let uri = "/api/v2/communities/valheim/modpacks/Team/Pack";
+        let body = json!({"base_revision": 1, "definition": definition(json!([]), json!([])), "icon": sha});
+        assert_eq!(push_as(&s, uri, TOKEN, body).await.status, StatusCode::CREATED);
+        let img = format!(r#"<img class="pack-icon" src="http://modhost.test/api/v2/blobs/{sha}""#);
+        let list = s.get("/c/valheim/modpacks/").await.text();
+        assert!(list.contains(&img) && list.contains(r#"width="56""#), "{list}");
+        let page = s.get("/c/valheim/modpacks/Team/Pack/").await.text();
+        assert!(page.contains(&img) && page.contains(r#"width="128""#), "{page}");
     }
 
     /// A server where Team publishes, with the given communities configured beside the packages in `files`.
