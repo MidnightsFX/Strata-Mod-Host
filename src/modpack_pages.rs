@@ -322,9 +322,12 @@ async fn modpack_page(
                 @if let Some(line) = environment_line(&c, &latest.environment) { p { "For " (line) } }
             }
         }
-        @if !readme.is_empty() { section.markdown { (PreEscaped(render_markdown(&readme))) } }
-        section {
-            h2 { "Mods (" (latest.mods.len()) ")" }
+        @if !readme.is_empty() {
+            section.markdown { (PreEscaped(render_markdown(&readme))) }
+            hr;
+        }
+        details.panel {
+            summary { h2 { "Mods (" (latest.mods.len()) ")" } }
             @if latest.mods.is_empty() {
                 p.muted { "None." }
             } @else {
@@ -351,8 +354,8 @@ async fn modpack_page(
                 }
             }
         }
-        section {
-            h2 { "Settings files (" (latest.config.len()) ")" }
+        details.panel {
+            summary { h2 { "Settings files (" (latest.config.len()) ")" } }
             @if latest.config.is_empty() {
                 p.muted { "The modpack shares no settings." }
             } @else {
@@ -364,8 +367,8 @@ async fn modpack_page(
                 }
             }
         }
-        section {
-            h2 { "History" }
+        details.panel {
+            summary { h2 { "History" } }
             @for (i, r) in revisions.iter().take(HISTORY).enumerate() {
                 div.revision {
                     h3 { "Revision " (r.revision) " " span.muted { (date(r.created)) " by " (r.created_by) } }
@@ -501,6 +504,10 @@ mod tests {
         assert!(page.contains("Changed settings in BepInEx/config/a.cfg"));
         assert!(page.contains("First revision: 3 mods, 1 settings files."));
         assert!(page.contains("<code>a.cfg</code>"));
+        for title in ["Mods (2)", "Settings files (1)", "History"] {
+            let collapsed = format!("<details class=\"panel\"><summary><h2>{title}</h2></summary>");
+            assert!(page.contains(&collapsed), "{title} starts collapsed: {page}");
+        }
         assert!(!page.contains("Delete modpack"), "visitors cannot delete");
         assert_eq!(s.get("/c/valheim/modpacks/Team/Nope/").await.status, StatusCode::NOT_FOUND);
     }

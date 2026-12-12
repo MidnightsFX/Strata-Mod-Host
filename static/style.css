@@ -148,6 +148,7 @@ form.row input { flex: 1 1 180px; }
 }
 details.panel { padding: 12px 18px; }
 details.panel summary { cursor: pointer; font-weight: 600; }
+details.panel summary h2 { display: inline; }
 details.connect { margin-top: 36px; }
 
 .notice, .error { padding: 10px 14px; border-radius: 8px; margin: 12px 0; }
@@ -424,6 +425,7 @@ ul.refs li > .muted { margin-left: auto; }
 .markdown th, .markdown td { border: 1px solid var(--line); }
 .markdown blockquote { margin: 10px 0; padding: 2px 14px; border-left: 3px solid var(--line-strong); color: var(--muted); }
 .markdown hr { border: 0; border-top: 1px solid var(--line); }
+.markdown + hr { margin: 28px 0; border: 0; border-top: 2px solid var(--line-strong); }
 
 .revision { border-left: 3px solid var(--line); padding: 2px 0 2px 14px; margin: 14px 0; }
 .revision .markdown { margin: 8px 0; }

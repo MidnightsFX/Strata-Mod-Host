@@ -1,6 +1,6 @@
 [package]
 name = "strata-mod-host"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 description = "Self-hosted mod source with a package listing for mod managers"
 repository = "https://github.com/MidnightsFX/Strata-Mod-Host"

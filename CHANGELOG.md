@@ -1,3 +1,6 @@
+**0.3.1**
+- The mods, settings files and history on a modpack's page start collapsed and open with a click, so its README stands out.
+
 **0.3.0**
 - Modpacks can have a README, shown on their page, which their authors can replace at any time.
 - Modpacks can have an icon, shown in listings and on their page, which their authors can change at any time.
