@@ -15,6 +15,7 @@ mod modpack_pages;
 mod modpacks;
 mod package;
 mod pages;
+mod part_uploads;
 mod publish;
 mod server;
 mod strata;

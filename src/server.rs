@@ -16,7 +16,9 @@ use crate::db::Db;
 use crate::email::Mailer;
 use crate::index::{Index, Scanner, download_key};
 use crate::urls::Urls;
-use crate::{account, admin, app_auth, art, auth, likes, modpack_pages, modpacks, pages, strata, upload, v1, v2};
+use crate::{
+    account, admin, app_auth, art, auth, likes, modpack_pages, modpacks, pages, part_uploads, strata, upload, v1, v2,
+};
 
 pub struct AppState {
     pub config: Arc<Config>,
@@ -26,6 +28,7 @@ pub struct AppState {
     downloads: Mutex<Downloads>,
     /// Publishes run one at a time, so two uploads of one version cannot both pass the exists check.
     pub publish_lock: tokio::sync::Mutex<()>,
+    pub part_uploads: Mutex<part_uploads::PartUploads>,
     pub db: Db,
     pub mailer: Mailer,
     pub http: reqwest::Client,
@@ -60,6 +63,8 @@ impl AppState {
         for dir in [&config.packages_dir, &config.data_dir] {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
+        part_uploads::reset_dir(&config.data_dir)
+            .map_err(|e| format!("{}: {e}", part_uploads::dir(&config.data_dir).display()))?;
         let counts = load_downloads(&downloads_path(&config))?;
         let db = Db::open(&config.data_dir.join("strata-mod-host.db"))?;
         let http = reqwest::Client::builder()
@@ -74,6 +79,7 @@ impl AppState {
             index: RwLock::new(Arc::new(Index::empty())),
             downloads: Mutex::new(Downloads { counts, ..Default::default() }),
             publish_lock: tokio::sync::Mutex::new(()),
+            part_uploads: Mutex::new(HashMap::new()),
             db,
             mailer: services.mailer,
             http,
@@ -171,6 +177,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(account::routes())
         .merge(admin::routes())
         .merge(upload::routes())
+        .merge(part_uploads::routes())
         .merge(strata::routes())
         .merge(art::routes())
         .fallback(fallback)
@@ -209,6 +216,7 @@ pub async fn run_rescans(state: Arc<AppState>) {
         tick.tick().await;
         state.rescan().await;
         state.save_downloads();
+        part_uploads::drop_idle(&state);
         if let Err(e) = state.db.purge_expired() {
             warn!("removing expired sessions and links failed: {e}");
         }

@@ -1,3 +1,6 @@
+**0.4.0**
+- Mods can be uploaded through the API in parts, so large ones get past a proxy that limits the size of a request.
+
 **0.3.1**
 - The mods, settings files and history on a modpack's page start collapsed and open with a click, so its README stands out.
 

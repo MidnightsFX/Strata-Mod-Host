@@ -19,6 +19,7 @@ pub struct Config {
     pub rescan_interval_secs: u64,
     pub listing_chunk_size: usize,
     pub max_upload_mb: u64,
+    pub upload_part_mb: u64,
     pub site_name: String,
     /// Where the site's API documentation link points; empty hides the link.
     pub docs_url: String,
@@ -44,6 +45,7 @@ impl Default for Config {
             rescan_interval_secs: 30,
             listing_chunk_size: 1000,
             max_upload_mb: 512,
+            upload_part_mb: 32,
             site_name: "Strata Mod Host".into(),
             docs_url: DOCS_URL.into(),
             signups: Signups::default(),
@@ -317,8 +319,12 @@ impl Config {
         if !is_http_url(&self.public_url) {
             return Err(format!("public_url must start with http:// or https://, got {}", self.public_url));
         }
-        if self.listing_chunk_size == 0 || self.rescan_interval_secs == 0 || self.max_upload_mb == 0 {
-            return Err("listing_chunk_size, rescan_interval_secs and max_upload_mb must be above 0".into());
+        let sizes =
+            [self.listing_chunk_size as u64, self.rescan_interval_secs, self.max_upload_mb, self.upload_part_mb];
+        if sizes.contains(&0) {
+            return Err(
+                "listing_chunk_size, rescan_interval_secs, max_upload_mb and upload_part_mb must be above 0".into()
+            );
         }
         let mut ids = HashSet::new();
         for c in &self.communities {

@@ -17,6 +17,7 @@ data_dir: data              # download counts, game art, and strata-mod-host.db 
 rescan_interval_secs: 30    # how often the folders are checked for changes
 listing_chunk_size: 1000    # packages per gzipped listing chunk
 max_upload_mb: 512          # largest publish the API or the upload page accepts
+upload_part_mb: 32          # part size of an API upload in parts; keep it under what a proxy in front accepts
 site_name: Strata Mod Host
 # Where the API documentation link on every page points; "" removes the link. Defaults to docs/api.md on GitHub.
 # docs_url: https://github.com/MidnightsFX/Strata-Mod-Host/blob/master/docs/api.md

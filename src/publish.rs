@@ -84,7 +84,7 @@ impl Uploader {
 
 #[derive(Deserialize)]
 pub struct PublishQuery {
-    owner: Option<String>,
+    pub owner: Option<String>,
 }
 
 pub async fn publish(
@@ -94,22 +94,24 @@ pub async fn publish(
     headers: HeaderMap,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let uploader = authenticate(&state, &headers, true)?;
-    refuse_modpack_tokens(&state, &headers)?;
+    let uploader = authenticate_publish(&state, &headers)?;
     let Query(query) = query.map_err(|e| ApiError::bad_request(e.body_text()))?;
     let dir = community_dir(&state, &c).await?;
     let upload = receive(body, &dir, state.config.max_upload_mb << 20).await?;
-    let fallback_owner = query.owner.or_else(|| uploader.sole_owner().map(str::to_string));
-    let outcome = publish_upload(&state, &c, &uploader, fallback_owner, upload).await?;
+    let outcome = publish_upload(&state, &c, &uploader, query.owner, upload).await?;
+    published_response(&state, &c, outcome)
+}
 
+/// `201` with the versions a publish listed and the packages whose metadata it changed.
+pub fn published_response(state: &AppState, c: &str, outcome: Outcome) -> Result<Response, ApiError> {
     let index = state.index();
-    let community = index.community(&c).ok_or_else(|| ApiError::internal("community vanished after publishing"))?;
+    let community = index.community(c).ok_or_else(|| ApiError::internal("community vanished after publishing"))?;
     let published: Vec<_> = outcome
         .published
         .iter()
         .filter_map(|(owner, name, version)| {
             let p = community.package(owner, name)?;
-            Some(version_out(&state.urls, &c, p, p.version(version)?))
+            Some(version_out(&state.urls, c, p, p.version(version)?))
         })
         .collect();
 
@@ -189,6 +191,13 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
     headers.get(header::AUTHORIZATION)?.to_str().ok()?.strip_prefix("Bearer ").map(str::trim)
 }
 
+/// Who is publishing mod files, for the requests that do.
+pub fn authenticate_publish(state: &AppState, headers: &HeaderMap) -> Result<Uploader, ApiError> {
+    let uploader = authenticate(state, headers, true)?;
+    refuse_modpack_tokens(state, headers)?;
+    Ok(uploader)
+}
+
 /// Refuses a token made for Strata (scope `modpacks`) on anything that writes mod files.
 fn refuse_modpack_tokens(state: &AppState, headers: &HeaderMap) -> Result<(), ApiError> {
     let Some(token) = bearer(headers).filter(|t| t.starts_with(TOKEN_PREFIX)) else { return Ok(()) };
@@ -216,14 +225,16 @@ pub struct Outcome {
     pub metadata_updated: Vec<String>,
 }
 
-/// Validates and publishes a received upload, then lists it. Used by the API and the upload page.
+/// Validates and publishes a received upload, then lists it. Used by the API and the upload page. Without an
+/// `owner`, a package that names none belongs to the uploader's only team.
 pub async fn publish_upload(
     state: &Arc<AppState>,
     c: &str,
     uploader: &Uploader,
-    fallback_owner: Option<String>,
+    owner: Option<String>,
     upload: NamedTempFile,
 ) -> Result<Outcome, ApiError> {
+    let fallback_owner = owner.or_else(|| uploader.sole_owner().map(str::to_string));
     let dir = state.config.packages_dir.join(c);
     let limit = state.config.max_upload_mb << 20;
     // One at a time, so two uploads of one version cannot both pass the exists check.
@@ -295,7 +306,7 @@ pub async fn receive(mut source: impl Chunks, dir: &Path, limit: u64) -> Result<
     Ok(temp)
 }
 
-fn temp_in(dir: &Path) -> std::io::Result<NamedTempFile> {
+pub fn temp_in(dir: &Path) -> std::io::Result<NamedTempFile> {
     // A leading dot and no .zip extension keep the scanner away from half-written files.
     tempfile::Builder::new().prefix(".strata-mod-host-").suffix(".tmp").tempfile_in(dir)
 }

@@ -60,9 +60,9 @@ To update Strata Mod Host later: `docker compose pull strata-mod-host`, then `do
 
 ## Notes
 
-- Cloudflare's proxy refuses uploads over 100 MB on the free plan, so `strata-mod-host.yaml` sets
-  `max_upload_mb: 100`. For larger uploads, switch the site's name to DNS only and raise the
-  setting. That makes the home address public, if a DNS-only name hasn't already.
+- Cloudflare's proxy refuses requests over 100 MB on the free plan, so the site's upload page takes
+  no larger zip: Cloudflare answers with its own error page. Publish a larger one through the API
+  [in parts](../../docs/api.md#uploading-in-parts), up to `max_upload_mb` (512 by default).
 - A DNS-only name resolves to the public address, so devices on the home network reach it only if
   the router supports NAT loopback.
 - Caddy holds ports 80 and 443 on the server. The strata-mod-host container publishes no port, so it

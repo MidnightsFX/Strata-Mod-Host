@@ -341,6 +341,31 @@ curl -X POST https://mods.example.com/api/v2/communities/valheim/packages \
 - New versions are listed as soon as the request answers.
 - The largest upload is the server's `max_upload_mb` (512 MiB by default).
 - The community must already exist on the server, as a configured community or a folder.
+- A proxy in front of the server can refuse a large request before the server sees it: Cloudflare's takes 100 MB on its
+  smaller plans. Send such a zip [in parts](#uploading-in-parts).
+
+### Uploading in parts
+
+The same zip, a package or a bundle, sent in several requests and published by the last. Every request carries the
+same `Authorization` header, and only whoever started an upload can use it.
+
+| Request | Body | Answers |
+| --- | --- | --- |
+| `POST /api/v2/communities/{community}/uploads?owner=MyTeam` | `{"size": 191331898}`, the zip's length in bytes, as JSON | `201` with `{"id", "part_size", "part_count"}` |
+| `PUT /api/v2/communities/{community}/uploads/{id}/parts/{number}` | the bytes of part `number`, counted from 1 | `204` |
+| `POST /api/v2/communities/{community}/uploads/{id}/finish` | none | what [publishing in one request](#responses) answers |
+| `DELETE /api/v2/communities/{community}/uploads/{id}` | none | `204`; the upload is abandoned |
+
+- Every part is exactly `part_size` bytes, except the last, which is the rest. `part_size` is the server's
+  `upload_part_mb` (32 MiB by default).
+- Parts can go in any order, and sending one again replaces it.
+- Starting an upload checks the token, the owner, the community and the size, so those refusals come before any of the
+  zip is sent. The zip itself is checked by `finish`.
+- `finish` answers `409` naming the parts it still lacks, and the upload stays open. Any other answer ends the upload,
+  so a refused zip starts over with a new one.
+- An upload is dropped after an hour with no request, when the server restarts, or when whoever started it has four
+  newer or more recently used ones open. Its requests then answer `404`.
+- A server older than 0.4.0 answers `404` to starting an upload.
 
 ### Tokens
 
