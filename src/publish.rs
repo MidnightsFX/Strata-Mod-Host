@@ -565,6 +565,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn packages_for_each_loader_publish_and_list() {
+        let s = TestServer::new(
+            |c| {
+                c.publishers =
+                    vec![Publisher { name: "team".into(), token: TOKEN.into(), owners: vec!["Team".into()] }];
+                for id in ["v-rising", "hades-ii"] {
+                    c.communities.push(crate::config::CommunityConfig {
+                        identifier: id.into(),
+                        packages: Some(true),
+                        ..Default::default()
+                    });
+                }
+            },
+            &[],
+        )
+        .await;
+        let vrising = package_zip_with(
+            &manifest("Bloodline", "1.0.0", &["BepInEx-BepInExPack_V_Rising-1.733.2"]),
+            &[("plugins/Bloodline.dll", b"MZ")],
+        );
+        let lua = manifest("Boons", "1.0.0", &["Hell2Modding-Hell2Modding-1.0.78", "SGG_Modding-ModUtil-4.0.0"]);
+        let hades = package_zip_with(
+            &lua,
+            &[
+                ("plugins/main.lua", b"print('hi')"),
+                ("plugins_data/boons.sjson", b"{}"),
+                ("config/Team-Boons.cfg", b"x = 1"),
+            ],
+        );
+        for (c, zip, name) in [("v-rising", vrising, "Bloodline"), ("hades-ii", hades, "Boons")] {
+            let req = Request::post(format!("/api/v2/communities/{c}/packages"))
+                .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"));
+            let res = s.send(req.body(Body::from(zip.clone())).unwrap()).await;
+            assert_eq!(res.status, StatusCode::CREATED, "{c}: {}", res.text());
+            let listing: Vec<Value> = s.get(&format!("/c/{c}/api/v1/package/")).await.json_as();
+            assert_eq!(listing[0]["full_name"], format!("Team-{name}"), "{c}");
+            let download = listing[0]["versions"][0]["download_url"].as_str().unwrap().to_string();
+            let file = s.get(download.trim_start_matches("http://modhost.test")).await;
+            assert_eq!((file.status, file.body.as_ref()), (StatusCode::OK, zip.as_slice()), "{c}");
+        }
+    }
+
+    #[tokio::test]
     async fn bundle_with_metadata() {
         let s = server().await;
         let bundle = zip_bytes(&[

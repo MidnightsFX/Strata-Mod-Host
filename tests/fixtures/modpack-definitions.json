@@ -58,6 +58,79 @@
       "max_readme": 100000,
       "max_icon": 524288
     },
+    "v-rising": {
+      "mod_kinds": [
+        "thunderstore",
+        "nexus",
+        "custom"
+      ],
+      "config_dirs": [
+        "BepInEx/config/"
+      ],
+      "formats": [
+        1,
+        2
+      ],
+      "max_readme": 100000,
+      "max_icon": 524288
+    },
+    "hades-ii": {
+      "mod_kinds": [
+        "thunderstore",
+        "custom"
+      ],
+      "config_dirs": [
+        "ReturnOfModding/config/"
+      ],
+      "formats": [
+        1,
+        2
+      ],
+      "max_readme": 100000,
+      "max_icon": 524288
+    },
+    "skyrim": {
+      "mod_kinds": [
+        "nexus"
+      ],
+      "config_dirs": [
+        "profile/"
+      ],
+      "formats": [
+        1,
+        2
+      ],
+      "max_readme": 100000,
+      "max_icon": 524288
+    },
+    "skyrim-special-edition": {
+      "mod_kinds": [
+        "nexus"
+      ],
+      "config_dirs": [
+        "profile/"
+      ],
+      "formats": [
+        1,
+        2
+      ],
+      "max_readme": 100000,
+      "max_icon": 524288
+    },
+    "grounded-2": {
+      "mod_kinds": [
+        "nexus"
+      ],
+      "config_dirs": [
+        "profile/"
+      ],
+      "formats": [
+        1,
+        2
+      ],
+      "max_readme": 100000,
+      "max_icon": 524288
+    },
     "lethal-company": {
       "mod_kinds": [
         "thunderstore",
@@ -1952,6 +2025,158 @@
       },
       "valid": false,
       "error": "cannot hold"
+    },
+    {
+      "name": "v2: an ordered Skyrim pack with a page's main file and its patch in slots",
+      "community": "skyrim-special-edition",
+      "definition": {
+        "format": 2,
+        "community": "skyrim-special-edition",
+        "ordered": true,
+        "environment": {},
+        "sources": [],
+        "mods": [
+          {
+            "source": "nexus",
+            "id": "266",
+            "file": "1000",
+            "version": "2.6.3",
+            "enabled": true,
+            "name": "Unofficial Skyrim Special Edition Patch"
+          },
+          {
+            "source": "nexus",
+            "id": "1137",
+            "file": "2001",
+            "version": "1.4.2",
+            "enabled": true,
+            "name": "Cutting Room Floor",
+            "slot": "main"
+          },
+          {
+            "source": "nexus",
+            "id": "1137",
+            "file": "2002",
+            "version": "1.4.2",
+            "enabled": true,
+            "name": "Cutting Room Floor - USSEP patch",
+            "slot": "ussepatch"
+          }
+        ],
+        "config": [
+          {
+            "path": "profile/plugins.txt",
+            "sha256": "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+            "size": 120
+          },
+          {
+            "path": "profile/installers.json",
+            "sha256": "3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d",
+            "size": 512
+          }
+        ]
+      },
+      "valid": true,
+      "keys": [
+        "nexus:266",
+        "nexus:1137:main",
+        "nexus:1137:ussepatch"
+      ]
+    },
+    {
+      "name": "v2: one Nexus page twice in the same slot",
+      "community": "skyrim-special-edition",
+      "definition": {
+        "format": 2,
+        "community": "skyrim-special-edition",
+        "ordered": true,
+        "environment": {},
+        "sources": [],
+        "mods": [
+          {
+            "source": "nexus",
+            "id": "1137",
+            "file": "2001",
+            "version": "1.4.2",
+            "enabled": true,
+            "slot": "main"
+          },
+          {
+            "source": "nexus",
+            "id": "1137",
+            "file": "2002",
+            "version": "1.4.3",
+            "enabled": true,
+            "slot": "main"
+          }
+        ],
+        "config": []
+      },
+      "valid": false,
+      "error": "listed twice"
+    },
+    {
+      "name": "v2: one Nexus page twice, once without a slot",
+      "community": "grounded-2",
+      "definition": {
+        "format": 2,
+        "community": "grounded-2",
+        "ordered": true,
+        "environment": {},
+        "sources": [],
+        "mods": [
+          {
+            "source": "nexus",
+            "id": "52",
+            "file": "100",
+            "version": "3.0",
+            "enabled": true
+          },
+          {
+            "source": "nexus",
+            "id": "52",
+            "file": "101",
+            "version": "3.0",
+            "enabled": true,
+            "slot": "extras"
+          }
+        ],
+        "config": []
+      },
+      "valid": true,
+      "keys": [
+        "nexus:52",
+        "nexus:52:extras"
+      ]
+    },
+    {
+      "name": "v2: Skyrim settings outside profile/",
+      "community": "skyrim",
+      "definition": {
+        "format": 2,
+        "community": "skyrim",
+        "ordered": true,
+        "environment": {},
+        "sources": [],
+        "mods": [
+          {
+            "source": "nexus",
+            "id": "71214",
+            "file": "300000",
+            "version": "4.1.5",
+            "enabled": true
+          }
+        ],
+        "config": [
+          {
+            "path": "Data/SKSE/Plugins/x.ini",
+            "sha256": "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb",
+            "size": 120
+          }
+        ]
+      },
+      "valid": false,
+      "error": "not a config file path"
     }
   ]
 }

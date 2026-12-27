@@ -161,12 +161,14 @@ impl Kind {
     }
 }
 
-/// What identifies a mod across revisions, in either format. Strata uses the same rule.
-fn key(kind: Kind, id: &str) -> String {
-    match kind {
-        Kind::Thunderstore | Kind::Hexium | Kind::Custom => id.to_lowercase(),
-        Kind::Official => format!("official:{}", id.to_lowercase()),
-        Kind::Nexus | Kind::Workshop | Kind::Curseforge | Kind::Modrinth => format!("{}:{id}", kind.as_str()),
+/// What identifies a mod across revisions, in either format. Strata uses the same rule. A Nexus page's slot sets
+/// its files apart, since a Skyrim profile often uses a page's main file and its patches together.
+fn key(kind: Kind, id: &str, slot: Option<&str>) -> String {
+    match (kind, slot) {
+        (Kind::Thunderstore | Kind::Hexium | Kind::Custom, _) => id.to_lowercase(),
+        (Kind::Official, _) => format!("official:{}", id.to_lowercase()),
+        (Kind::Nexus, Some(slot)) => format!("nexus:{id}:{slot}"),
+        (Kind::Nexus | Kind::Workshop | Kind::Curseforge | Kind::Modrinth, _) => format!("{}:{id}", kind.as_str()),
     }
 }
 
@@ -344,7 +346,7 @@ impl Definition {
                             _ => m.display_name.clone(),
                         };
                         Entry {
-                            key: key(kind, &id),
+                            key: key(kind, &id, None),
                             kind,
                             source: m.source.clone(),
                             id,
@@ -368,7 +370,7 @@ impl Definition {
                     .map(|m| {
                         let kind = Kind::named(&m.source).unwrap_or(Kind::Custom);
                         Entry {
-                            key: key(kind, &m.id),
+                            key: key(kind, &m.id, m.slot.as_deref()),
                             kind,
                             source: m.source.clone(),
                             id: m.id.clone(),
@@ -514,8 +516,9 @@ pub fn validate(value: Value, community: &str, rules: &PackRules, own_origin: &s
         }
     };
     let mut keys = HashSet::new();
-    let mut add = |kind: Kind, id: &str| {
-        if keys.insert(key(kind, id)) { Ok(()) } else { Err(format!("{id} is listed twice")) }
+    let mut add = |kind: Kind, id: &str, slot: Option<&str>| {
+        let key = key(kind, id, slot);
+        if keys.insert(key.clone()) { Ok(()) } else { Err(format!("{key} is listed twice")) }
     };
     match &d {
         Definition::V1(v) => {
@@ -528,7 +531,7 @@ pub fn validate(value: Value, community: &str, rules: &PackRules, own_origin: &s
                 }
                 allowed(kind, &m.name)?;
                 check_v1_mod(m, kind)?;
-                add(kind, &v1_id(m, kind))?;
+                add(kind, &v1_id(m, kind), None)?;
             }
         }
         Definition::V2(v) => {
@@ -555,7 +558,7 @@ pub fn validate(value: Value, community: &str, rules: &PackRules, own_origin: &s
                 };
                 allowed(kind, &m.id)?;
                 check_v2_mod(m, kind)?;
-                add(kind, &m.id)?;
+                add(kind, &m.id, m.slot.as_deref())?;
             }
         }
     }

@@ -192,6 +192,7 @@ impl MockProviders {
             github: oauth("github"),
             github_api: format!("{b}/github-api"),
             steam_cdn: format!("{b}/steam-cdn"),
+            steam_store_assets: format!("{b}/steam-store-assets"),
         }
     }
 }

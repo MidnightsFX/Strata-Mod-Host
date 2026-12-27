@@ -53,9 +53,9 @@ README and changelog markdown comes from uploaded packages, so it is sanitized b
 ## Modpacks
 
 Every community takes [modpacks](api.md#modpacks). What a modpack may hold depends on the game, and the server knows
-what Strata uses for Valheim, Conan Exiles, RimWorld and Minecraft (see the table in the
-[API docs](api.md#definitions)). Another game gets Thunderstore-style and Nexus mods with settings under
-`BepInEx/config/`. A community's entry can change this:
+what Strata uses for each game it manages: Valheim, Conan Exiles, RimWorld, Minecraft, V Rising, Hades II, Skyrim,
+Skyrim Special Edition and Grounded 2 (see the table in the [API docs](api.md#definitions)). Another game gets
+Thunderstore-style and Nexus mods with settings under `BepInEx/config/`. A community's entry can change this:
 
 ```yaml
 communities:
@@ -67,14 +67,14 @@ communities:
     nexus_domain: mygame        # nexusmods.com/<domain>/mods/<id>, for links to Nexus mods
 ```
 
-`strata_modpacks` is on for the four games above and off for any other. Format 1 modpacks can hold only
+`strata_modpacks` is on for the games above and off for any other. Format 1 modpacks can hold only
 Thunderstore-style, Nexus and custom mods, so a community whose `mod_kinds` include another kind takes only format 2,
 and only with `strata_modpacks` on.
 
 ### Modpacks-only communities
 
-Conan Exiles, RimWorld and Minecraft mods come from the Steam Workshop, Modrinth or CurseForge, not from mod servers.
-A community entry with no folder under `packages/` holds only modpacks:
+Conan Exiles, RimWorld, Minecraft, Skyrim and Grounded 2 mods come from the Steam Workshop, Modrinth, CurseForge or
+Nexus Mods, not from mod servers. A community entry with no folder under `packages/` holds only modpacks:
 
 ```yaml
 communities:
@@ -90,8 +90,9 @@ community that has a folder.
 
 Community pages show the game's cover and banner art from Steam. The server downloads each image once, keeps it in
 `data_dir/art/` and serves it itself, so visitors' browsers never contact Steam. Valheim, Conan Exiles, RimWorld,
-Lethal Company, Risk of Rain 2, Dyson Sphere Program, H3VR, GTFO, Content Warning, R.E.P.O., Inscryption and Subnautica
-are known by their usual community id. For another game, set its Steam app id (the number in its store page's URL):
+V Rising, Hades II, Skyrim, Skyrim Special Edition, Grounded 2, Lethal Company, Risk of Rain 2, Dyson Sphere Program,
+H3VR, GTFO, Content Warning, R.E.P.O., Inscryption and Subnautica are known by their usual community id. For another
+game, set its Steam app id (the number in its store page's URL):
 
 ```yaml
 communities:
@@ -100,4 +101,6 @@ communities:
     steam_app_id: 1234560
 ```
 
-A community without art shows its initial instead. A failed download is tried again after six hours.
+The server looks for each image at Steam's classic address first. Newer games keep their art only at an address
+that Steam's store API names, so for an image missing there the server asks the store API, which needs no key. A
+community without art shows its initial instead. A failed download is tried again after six hours.

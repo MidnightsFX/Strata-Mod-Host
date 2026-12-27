@@ -5,9 +5,10 @@
 [Strata](https://github.com/MidnightsFX/Strata-ModManager) is a mod manager for Windows and Linux. The home page and
 each community's pages start with buttons for it:
 
-- **Add to Strata Modmanager** opens `strata://add-source?url={public_url}&community=valheim&name={site_name}`. Strata asks once,
-  then adds the server to its Valheim mod sources, or says it has it already. Strata takes mods from servers only for
-  Valheim so far, so only the home page and a Valheim community that serves packages show this button.
+- **Add to Strata Modmanager** opens `strata://add-source?url={public_url}&community={community}&name={site_name}`.
+  Strata asks once, then adds the server to the game's mod sources, or says it has it already. Strata takes mods from
+  servers for Valheim, V Rising and Hades II, so only the home page and those games' communities that serve packages
+  show this button. Strata adds the source to the game it has open, so open that game in Strata first.
 - **Download Strata Modmanager** links straight to the Windows installer of Strata's
   [latest release](https://github.com/MidnightsFX/Strata-ModManager/releases/latest). Until the server has seen a
   release it leads to `/strata/`, which links to Strata's releases on GitHub. `/strata/` also lists the Linux
@@ -30,7 +31,8 @@ those endings.
 ### Subscribing to a modpack
 
 A modpack's page has a **Subscribe in Strata** button in communities whose modpacks Strata follows: Valheim, Conan
-Exiles, RimWorld and Minecraft, or any community with `strata_modpacks: true`
+Exiles, RimWorld, Minecraft, V Rising, Hades II, Skyrim, Skyrim Special Edition and Grounded 2, or any community with
+`strata_modpacks: true`
 ([Configuration](configuration.md#modpacks)). It opens
 `strata://modpack?server={public_url}&community={community}&owner={owner}&name={name}`, with each value URL-encoded,
 and Strata offers to make a profile that follows the modpack.

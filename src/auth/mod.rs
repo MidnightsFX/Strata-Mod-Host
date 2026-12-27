@@ -336,6 +336,8 @@ pub struct Endpoints {
     pub github_api: String,
     /// Where game art comes from.
     pub steam_cdn: String,
+    /// Where art lives under the hashed paths Steam's store API names.
+    pub steam_store_assets: String,
 }
 
 impl Default for Endpoints {
@@ -355,6 +357,7 @@ impl Default for Endpoints {
             },
             github_api: "https://api.github.com".into(),
             steam_cdn: "https://cdn.cloudflare.steamstatic.com".into(),
+            steam_store_assets: "https://shared.akamai.steamstatic.com/store_item_assets".into(),
         }
     }
 }

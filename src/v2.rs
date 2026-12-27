@@ -549,6 +549,9 @@ mod tests {
                     configured("conan-exiles"),
                     configured("rimworld"),
                     configured("minecraft"),
+                    configured("skyrim"),
+                    configured("skyrim-special-edition"),
+                    configured("grounded-2"),
                     CommunityConfig {
                         mod_kinds: Some(vec![Kind::Workshop]),
                         config_dirs: Some(vec!["Saved/Config/".into()]),
@@ -561,6 +564,8 @@ mod tests {
             &[
                 ("valheim/Team-Mod-1.0.0.zip", package_zip("Mod", "1.0.0", &[])),
                 ("lethal-company/Team-Mod-1.0.0.zip", package_zip("Mod", "1.0.0", &[])),
+                ("v-rising/Team-Mod-1.0.0.zip", package_zip("Mod", "1.0.0", &[])),
+                ("hades-ii/Team-Mod-1.0.0.zip", package_zip("Mod", "1.0.0", &[])),
             ],
         )
         .await;
@@ -598,6 +603,18 @@ mod tests {
         assert_eq!(
             fields(c("lethal-company").await.json()),
             (json!("Lethal Company"), json!(true), json!(false), Value::Null, json!(1966720))
+        );
+        assert_eq!(
+            fields(c("v-rising").await.json()),
+            (json!("V Rising"), json!(true), json!(true), json!("vrising"), json!(1604030))
+        );
+        assert_eq!(
+            fields(c("hades-ii").await.json()),
+            (json!("Hades II"), json!(true), json!(true), Value::Null, json!(1145350))
+        );
+        assert_eq!(
+            fields(c("skyrim-special-edition").await.json()),
+            (json!("Skyrim Special Edition"), json!(false), json!(true), json!("skyrimspecialedition"), json!(489830))
         );
         let mine = c("my-game").await.json();
         assert_eq!(

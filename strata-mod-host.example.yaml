@@ -32,8 +32,9 @@ site_name: Strata Mod Host
 # name, links, a category list, an owner for zips not named Owner-Name-Version.zip, and the Steam
 # app id whose art the pages show (known games, Valheim among them, need none).
 # An entry with no folder makes a community that holds only modpacks. The modpack settings below
-# default to what Strata uses for Valheim, Conan Exiles, RimWorld and Minecraft, and for any other
-# game to Thunderstore-style and Nexus mods with settings under BepInEx/config/.
+# default to what Strata uses for each game it manages (Valheim, V Rising, Hades II, Skyrim and
+# others), and for any other game to Thunderstore-style and Nexus mods with settings under
+# BepInEx/config/.
 communities:
   - identifier: valheim
     name: Valheim
@@ -48,7 +49,7 @@ communities:
     # config_dirs: [BepInEx/config/]                      # settings folders modpacks may share
     # nexus_domain: valheim     # nexusmods.com/<domain>/mods/<id>
 
-  # Modpacks only, for games whose mods come from the Steam Workshop, Modrinth or CurseForge:
+  # Modpacks only, for games whose mods come from the Steam Workshop, Modrinth, CurseForge or Nexus Mods:
   # - identifier: conan-exiles
   # - identifier: minecraft
 

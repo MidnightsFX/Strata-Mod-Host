@@ -1,3 +1,9 @@
+**0.5.0**
+- V Rising and Hades II are known games, with their name, art, an Add to Strata button and modpacks Strata can follow.
+- Skyrim, Skyrim Special Edition and Grounded 2 are known games whose modpacks of Nexus mods Strata can follow.
+- A modpack can hold several files from one Nexus Mods page, such as a mod and its patches.
+- Newer games such as Grounded 2 now show their cover art.
+
 **0.4.0**
 - Mods can be uploaded through the API in parts, so large ones get past a proxy that limits the size of a request.
 

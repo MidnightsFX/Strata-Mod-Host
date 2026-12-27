@@ -408,6 +408,8 @@ mod tests {
                 ("valheim/Team-Mod-1.0.0.zip", package_zip("Mod", "1.0.0", &[])),
                 ("lethal-company/Team-Other-1.0.0.zip", package_zip("Other", "1.0.0", &[])),
                 ("conan-exiles/Team-Other-1.0.0.zip", package_zip("Other", "1.0.0", &[])),
+                ("v-rising/Team-Other-1.0.0.zip", package_zip("Other", "1.0.0", &[])),
+                ("hades-ii/Team-Other-1.0.0.zip", package_zip("Other", "1.0.0", &[])),
             ],
         )
         .await;
@@ -415,9 +417,18 @@ mod tests {
             let other = s.get(&format!("/c/{c}/")).await.text();
             assert!(!other.contains("strata://") && other.contains("Download Strata Modmanager"), "{other}");
         }
-        assert!(s.get("/c/valheim/").await.text().contains("strata://add-source?"));
+        for c in ["valheim", "v-rising", "hades-ii"] {
+            let page = s.get(&format!("/c/{c}/")).await.text();
+            assert!(
+                page.contains(&format!("strata://add-source?url=http%3A%2F%2Fmodhost.test&amp;community={c}")),
+                "{c}"
+            );
+        }
         let help = s.get("/strata/").await.text();
-        assert!(help.contains("<code>valheim</code>") && !help.contains("<code>conan-exiles</code>"), "{help}");
+        for c in ["valheim", "v-rising", "hades-ii"] {
+            assert!(help.contains(&format!("<code>{c}</code>")), "{help}");
+        }
+        assert!(!help.contains("<code>conan-exiles</code>"), "{help}");
         assert!(help.contains("href=\"https://github.com/MidnightsFX/Strata-ModManager/releases/latest\""), "{help}");
 
         let modpacks_only = TestServer::new(

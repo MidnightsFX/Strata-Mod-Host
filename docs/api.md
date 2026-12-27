@@ -531,6 +531,9 @@ both.
 | `conan-exiles` | `workshop` | `server/` | 2 |
 | `rimworld` | `workshop`, `official` | `Config/` | 2 |
 | `minecraft` | `modrinth`, `curseforge` | `config/` | 2 |
+| `v-rising` | `thunderstore`, `nexus`, `custom` | `BepInEx/config/` | 1, 2 |
+| `hades-ii` | `thunderstore`, `custom` | `ReturnOfModding/config/` | 1, 2 |
+| `skyrim`, `skyrim-special-edition`, `grounded-2` | `nexus` | `profile/` | 1, 2 |
 | any other | `thunderstore`, `hexium`, `nexus`, `custom` | `BepInEx/config/` | 1 |
 
 The server's config can change these per community ([Configuration](configuration.md#modpacks)). Format 1 is taken
@@ -606,7 +609,7 @@ only where every kind fits it, and format 2 only where Strata follows the commun
 | `mods[].version` | what the user sees, at most 128 characters; for Workshop items, the update time |
 | `mods[].enabled` | whether the mod is switched on |
 | `mods[].name` | optional display name, at most 128 characters |
-| `mods[].slot` | optional, `a-z`, at most 32: where the file goes when it is not a mod (Minecraft: `resourcepacks`, `shaderpacks`) |
+| `mods[].slot` | optional, `a-z`, at most 32: where the file goes when it is not a mod (Minecraft: `resourcepacks`, `shaderpacks`), or which of a Nexus page's files this is, so a pack can hold a page's main file and its patches |
 | `mods[].url` | optional, at most 500 characters: an https link to the mod on its kind's own site |
 | `config` | as in format 1 |
 
@@ -629,11 +632,12 @@ A mod is known across revisions by its **key**, and no two mods of a definition 
 | Kind | Key |
 | --- | --- |
 | `thunderstore`, `hexium`, `custom` | the id (format 1: `name`) in lowercase |
-| `nexus` | `nexus:{id}` (format 1: `nexus:{mod_id}`) |
+| `nexus` | `nexus:{id}`, or `nexus:{id}:{slot}` with a slot (format 1: `nexus:{mod_id}`) |
 | `workshop`, `curseforge`, `modrinth` | `{kind}:{id}` |
 | `official` | `official:{id in lowercase}` |
 
-The same pack written in either format therefore has the same keys. Strata uses the same rule.
+The same pack written in either format therefore has the same keys, as long as its Nexus mods have no slot. Strata uses
+the same rule.
 
 No custom source may use the id `thunderstore`, `hexium`, `nexus`, `workshop`, `curseforge`, `modrinth`, `official`,
 `local` or `custom`.

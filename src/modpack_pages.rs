@@ -585,10 +585,12 @@ mod tests {
     async fn the_subscribe_button_follows_strata_modpacks() {
         let quiet = CommunityConfig { strata_modpacks: Some(false), ..configured("valheim") };
         let s = server_with(
-            vec![quiet, configured("minecraft")],
+            vec![quiet, configured("minecraft"), configured("skyrim-special-edition")],
             &[
                 ("valheim/Team-Thing-1.0.0.zip", package_zip("Thing", "1.0.0", &[])),
                 ("lethal-company/Team-Thing-1.0.0.zip", package_zip("Thing", "1.0.0", &[])),
+                ("v-rising/Team-Thing-1.0.0.zip", package_zip("Thing", "1.0.0", &[])),
+                ("hades-ii/Team-Thing-1.0.0.zip", package_zip("Thing", "1.0.0", &[])),
             ],
         )
         .await;
@@ -597,9 +599,14 @@ mod tests {
             let page = s.get(&format!("/c/{c}/modpacks/Team/Pack/")).await.text();
             assert!(page.contains("<h1>Pack") && !page.contains("Subscribe in Strata"), "{c}");
         }
-        push_to(&s, "minecraft", None, json!({"format": 2, "community": "minecraft", "mods": []})).await;
-        let page = s.get("/c/minecraft/modpacks/Team/Pack/").await.text();
-        assert!(page.contains("strata://modpack?server=http%3A%2F%2Fmodhost.test&amp;community=minecraft"), "{page}");
+        for c in ["minecraft", "v-rising", "hades-ii", "skyrim-special-edition"] {
+            push_to(&s, c, None, json!({"format": 2, "community": c, "mods": []})).await;
+            let page = s.get(&format!("/c/{c}/modpacks/Team/Pack/")).await.text();
+            assert!(
+                page.contains(&format!("strata://modpack?server=http%3A%2F%2Fmodhost.test&amp;community={c}")),
+                "{c}"
+            );
+        }
     }
 
     #[tokio::test]
